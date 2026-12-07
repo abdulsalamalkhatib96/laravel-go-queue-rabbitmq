@@ -36,6 +36,8 @@ type Config struct {
 	MaxPayloadBytes        int
 	TLSConfig              *tls.Config
 	AllowPartialClear      bool
+	BatchSize              int
+	DeadLetter             bool
 }
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -78,6 +80,19 @@ func (c Config) normalized() (Config, error) {
 		seen[name] = true
 	}
 	if !seen[c.DefaultQueue] {
+		return c, ErrInvalidConfig
+	}
+	if c.DeadLetter {
+		for _, name := range c.Queues {
+			if seen[name+".dead"] {
+				return c, ErrInvalidConfig
+			}
+		}
+	}
+	if c.BatchSize == 0 {
+		c.BatchSize = 64
+	}
+	if c.BatchSize < 1 || c.BatchSize > 256 {
 		return c, ErrInvalidConfig
 	}
 	if c.OperationTimeout == 0 {

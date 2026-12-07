@@ -7,9 +7,9 @@ Laravel owns retries and permanent failure; the driver owns transport, attempt m
 | Target | Scope | Gate |
 | --- | --- | --- |
 | v0.1.0 | Native registration, quorum topology, confirmed publishing, native delays, priority polling, lease/renew/delete/release, connection recovery, bounded concurrency | Compile with real dependencies, commit go.sum, RabbitMQ integration and race tests |
-| v0.2.0 | Publisher channel reuse or bounded pool, batch confirmations, broker monitoring, explicit DLQ topology and management-aware metrics | Benchmark and verify partial failures, unroutable messages, backpressure and queue policies |
+| v0.2.0 | Bounded publisher channel pool, pipelined batch confirms, opt-in application failure queues and management metrics | Benchmark and verify partial failures, unroutable messages, backpressure and queue policies |
 | v0.3.0 | Optional 4.3 compatibility strategy if demand warrants it, operational controls, fault injection, multi-node quorum testing | Prove loss/duplicate behavior across broker restart, connection partitions and worker crash |
 | v0.9.0 | Public beta | API review, reproducible tests, security scan and release docs |
 | v1.0.0 | Stable supported API | Real deployments, independent review, compatibility and failure-mode evidence |
 
-Do not emulate Laravel PHP RabbitMQ payloads. Do not silently enable a purge or implement inaccurate Sizes. The first snapshot has no management API, custom exchange routing, automatic DLQ replay, or multi-node fault-injection evidence.
+Do not emulate Laravel PHP RabbitMQ payloads. Do not silently enable a purge or implement inaccurate Sizes. Management metrics are read-only and sampled; application-level dead letters are opt-in. No custom exchange routing, automatic DLQ replay, broker-wide DLX policy, or multi-node fault-injection evidence.

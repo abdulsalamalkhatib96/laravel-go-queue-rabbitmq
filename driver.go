@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -25,6 +24,8 @@ type Driver struct {
 	reservations, publishes chan struct{}
 	done                    chan struct{}
 	closeOnce               sync.Once
+	idle                    chan *publishChannel
+	metrics                 counters
 }
 
 var _ queue.Driver = (*Driver)(nil)
@@ -36,10 +37,21 @@ func New(cfg Config) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Driver{cfg: cfg, publisher: newLane(cfg), consumer: newLane(cfg), reservations: make(chan struct{}, cfg.MaxReservations), publishes: make(chan struct{}, cfg.MaxConcurrentPublishes), done: make(chan struct{})}, nil
+	return &Driver{cfg: cfg, publisher: newLane(cfg), consumer: newLane(cfg), reservations: make(chan struct{}, cfg.MaxReservations), publishes: make(chan struct{}, cfg.MaxConcurrentPublishes), done: make(chan struct{}), idle: make(chan *publishChannel, cfg.MaxConcurrentPublishes)}, nil
 }
 func (d *Driver) Close() error {
-	d.closeOnce.Do(func() { close(d.done); d.publisher.close(); d.consumer.close() })
+	d.closeOnce.Do(func() {
+		close(d.done)
+		d.publisher.close()
+		d.consumer.close()
+		for {
+			select {
+			case <-d.idle:
+			default:
+				return
+			}
+		}
+	})
 	return nil
 }
 func (d *Driver) timeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -85,6 +97,11 @@ func (d *Driver) Ping(ctx context.Context) error {
 		if err := declare(ctx, g, ch, n); err != nil {
 			return err
 		}
+		if d.cfg.DeadLetter {
+			if err := declare(ctx, g, ch, n+".dead"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -96,24 +113,6 @@ func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay ti
 	return d.publish(ctx, name, payload, delay, 0, hex.EncodeToString(id[:]))
 }
 
-// PushBulk preserves submission order within this call. A failure can leave
-// the confirmed prefix stored. It is not an atomic batch.
-func (d *Driver) PushBulk(ctx context.Context, name string, payloads [][]byte) error {
-	if _, err := d.cfg.physical(name); err != nil {
-		return err
-	}
-	for _, p := range payloads {
-		if err := d.validatePayload(p, 0); err != nil {
-			return err
-		}
-	}
-	for i, p := range payloads {
-		if err := d.Push(ctx, name, p, 0); err != nil {
-			return fmt.Errorf("rabbitmq: bulk item %d: %w", i, err)
-		}
-	}
-	return nil
-}
 func (d *Driver) validatePayload(p []byte, delay time.Duration) error {
 	if len(p) == 0 || len(p) > d.cfg.MaxPayloadBytes || delay < 0 {
 		return ErrInvalidConfig
@@ -131,77 +130,6 @@ func publishMessage(payload []byte, delay time.Duration, attempts int, id string
 	}
 	return amqp.Publishing{Headers: h, DeliveryMode: amqp.Persistent, ContentType: "application/json", MessageId: id, Timestamp: now, Body: payload}
 }
-func (d *Driver) publish(ctx context.Context, name string, payload []byte, delay time.Duration, attempts int, id string) error {
-	physical, err := d.cfg.physical(name)
-	if err != nil {
-		return err
-	}
-	if err := d.validatePayload(payload, delay); err != nil {
-		return err
-	}
-	ctx, cancel := d.timeout(ctx)
-	defer cancel()
-	if err := acquire(ctx, d.done, d.publishes); err != nil {
-		return err
-	}
-	defer func() { <-d.publishes }()
-	g, err := d.publisher.get(ctx)
-	if err != nil {
-		return err
-	}
-	ch, err := openChannel(ctx, g)
-	if err != nil {
-		return err
-	}
-	defer closeChannel(g, ch, d.cfg.OperationTimeout)
-	if err := declare(ctx, g, ch, physical); err != nil {
-		return err
-	}
-	attempted := false
-	err = void(ctx, g, func() error {
-		if err := ch.Confirm(false); err != nil {
-			return err
-		}
-		// One outstanding publish per channel. Buffered Return is registered before
-		// publish; the client's synchronous frame dispatch delivers a mandatory
-		// return before the subsequent confirm. A confirm alone is not routing proof.
-		returned := ch.NotifyReturn(make(chan amqp.Return, 1))
-		confirms := ch.NotifyPublish(make(chan amqp.Confirmation, 1))
-		attempted = true
-		if err := ch.PublishWithContext(ctx, "", physical, true, false, publishMessage(payload, delay, attempts, id, time.Now())); err != nil {
-			return fmt.Errorf("%w: %w", ErrPublishUncertain, err)
-		}
-		select {
-		case ret, ok := <-returned:
-			if ok {
-				return fmt.Errorf("%w: code %d", ErrUnroutable, ret.ReplyCode)
-			}
-			return ErrPublishUncertain
-		case confirm, ok := <-confirms:
-			select {
-			case ret, ok := <-returned:
-				if ok {
-					return fmt.Errorf("%w: code %d", ErrUnroutable, ret.ReplyCode)
-				}
-			default:
-			}
-			if !ok {
-				return ErrPublishUncertain
-			}
-			if !confirm.Ack {
-				return ErrPublishNack
-			}
-			return nil
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ErrPublishUncertain, ctx.Err())
-		}
-	})
-	if attempted && err != nil && !errors.Is(err, ErrPublishNack) && !errors.Is(err, ErrUnroutable) && !errors.Is(err, ErrPublishUncertain) {
-		return fmt.Errorf("%w: %w", ErrPublishUncertain, err)
-	}
-	return err
-}
-
 // Reserve uses basic.get in the requested priority order. No prefetch means
 // lower-priority messages are not invisibly reserved. When capacity is exhausted
 // it waits only until ctx is canceled or a reservation slot is freed.
@@ -260,6 +188,11 @@ func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, e
 		}
 		j := newReservation(d, g, ch, n, f.delivery, attempts)
 		owned = true
+		d.metrics.reserved.Add(1)
+		d.metrics.active.Add(1)
+		if d.cfg.DeadLetter {
+			return &deadReservation{reservation: j}, nil
+		}
 		return j, nil
 	}
 	// Close the channel before the short idle wait.

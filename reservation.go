@@ -48,6 +48,7 @@ func (j *reservation) finish() {
 		closeChannel(j.g, j.ch, j.driver.cfg.OperationTimeout)
 	}
 	<-j.driver.reservations
+	j.driver.metrics.active.Add(-1)
 }
 func (j *reservation) live() bool {
 	if j.settled {
@@ -111,8 +112,10 @@ func (j *reservation) ack(ctx context.Context) (bool, error) {
 	}
 	j.finish()
 	if err != nil {
+		j.driver.metrics.settlementErrors.Add(1)
 		return false, fmt.Errorf("rabbitmq: settlement outcome uncertain: %w", err)
 	}
+	j.driver.metrics.acked.Add(1)
 	return true, nil
 }
 func (j *reservation) Release(ctx context.Context, delay time.Duration) (bool, error) {
@@ -138,5 +141,9 @@ func (j *reservation) Release(ctx context.Context, delay time.Duration) (bool, e
 	if !j.live() {
 		return false, nil
 	}
-	return j.ack(op)
+	held, err := j.ack(op)
+	if held {
+		j.driver.metrics.released.Add(1)
+	}
+	return held, err
 }

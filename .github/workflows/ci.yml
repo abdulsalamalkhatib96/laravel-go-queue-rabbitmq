@@ -10,9 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     services:
       rabbitmq:
-        image: rabbitmq:4.4.1
+        image: rabbitmq:4.4.1-management
         ports:
           - 5672:5672
+          - 15672:15672
         env:
           RABBITMQ_DEFAULT_USER: test
           RABBITMQ_DEFAULT_PASS: test-only-password
@@ -21,15 +22,31 @@ jobs:
           --health-interval 10s --health-timeout 5s --health-retries 12
     env:
       RABBITMQ_TEST_URL: amqp://test:test-only-password@localhost:5672/
+      RABBITMQ_TEST_MANAGEMENT_URL: http://localhost:15672
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
-      - run: go mod tidy
-      - run: go mod verify
+      - name: Resolve and verify dependencies
+        run: |
+          go mod tidy
+          go mod verify
+          if git ls-files --error-unmatch go.sum >/dev/null 2>&1; then
+            git diff --exit-code -- go.mod go.sum
+          else
+            echo BEGIN_GO_MOD
+            cat go.mod
+            echo END_GO_MOD
+            echo BEGIN_GO_SUM
+            cat go.sum
+            echo END_GO_SUM
+          fi
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: test -z "$(gofmt -l .)"
+      - name: Verify formatting
+        run: |
+          gofmt -d .
+          test -z "$(gofmt -l .)"
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

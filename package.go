@@ -29,7 +29,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		return ErrInvalidConfig
 	}
 	env := app.Env()
-	cfg := Config{URI: env.String("RABBITMQ_URL", ""), Prefix: env.String("RABBITMQ_PREFIX", "laravel"), DefaultQueue: env.String("RABBITMQ_QUEUE", "default")}
+	cfg := Config{URI: env.String("RABBITMQ_URL", ""), Prefix: env.String("RABBITMQ_PREFIX", "laravel"), DefaultQueue: env.String("RABBITMQ_QUEUE", "default"), DeadLetter: env.Bool("RABBITMQ_DEAD_LETTER", false)}
 	if names := env.String("RABBITMQ_QUEUES", ""); names != "" {
 		for _, n := range strings.Split(names, ",") {
 			cfg.Queues = append(cfg.Queues, strings.TrimSpace(n))
