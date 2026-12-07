@@ -54,3 +54,35 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bash scripts/test-cluster.sh
+
+  publish-first-beta:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event.head_commit.message == 'release: publish v0.9.0'
+    needs: [test, cluster]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: first-beta
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish first public beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git ls-files --error-unmatch go.sum >/dev/null
+          if git ls-remote --exit-code --tags origin refs/tags/v0.9.0 >/dev/null; then
+            echo "Refusing to replace an existing tag"
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          gh release create v0.9.0 --target "$GITHUB_SHA" --title "v0.9.0 - First public beta" --prerelease --notes-file CHANGELOG.md
+      - name: Request Go module indexing
+        run: |
+          curl --fail --show-error --silent --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 "https://proxy.golang.org/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/@v/v0.9.0.info"

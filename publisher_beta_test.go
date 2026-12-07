@@ -106,3 +106,27 @@ func TestConfirmUnexpectedTag(t *testing.T) {
 		t.Fatalf("unexpected tag: %+v %v", result, err)
 	}
 }
+
+func TestBrokerMandatoryReturn(t *testing.T) {
+	cfg, d := fixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	p, err := d.borrow(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.recycle(p, false)
+	msg := publishMessage([]byte("not-routed"), 0, 0, "return-test", time.Now())
+	result := BatchError{Uncertain: 1, Outcomes: []PublishOutcome{{MessageID: msg.MessageId, Status: StatusUncertain}}}
+	err = void(ctx, p.g, func() error {
+		first := p.ch.GetNextPublishSeqNo()
+		// The fixture never creates this unique routing key.
+		if err := p.ch.PublishWithContext(ctx, "", cfg.Prefix+".missing", true, false, msg); err != nil {
+			return err
+		}
+		return collectConfirms(ctx, first, p.returns, p.confirms, &result)
+	})
+	if !errors.Is(err, ErrUnroutable) || result.Rejected != 1 || result.Confirmed != 0 {
+		t.Fatalf("mandatory return: %+v %v", result, err)
+	}
+}
