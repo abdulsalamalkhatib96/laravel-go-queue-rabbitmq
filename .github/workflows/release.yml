@@ -1,0 +1,51 @@
+name: Publish reviewed release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Semantic version
+        required: true
+        type: string
+      reviewed_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      confirm:
+        description: Release scope and gates reviewed
+        required: true
+        type: boolean
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      inputs.confirm == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify CI and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[01]\.[0-9]+\.[0-9]+$ ]]
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
+          git ls-files --error-unmatch go.sum >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVIEWED_SHA&status=success&branch=main" --jq '.total_count' | grep -E '^[1-9][0-9]*$'
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            echo "Refusing to replace a release tag"
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          args=()
+          if [[ "$VERSION" == v0.* ]]; then args+=(--prerelease); fi
+          gh release create "$VERSION" --target "$REVIEWED_SHA" --title "$VERSION" --generate-notes "${args[@]}"

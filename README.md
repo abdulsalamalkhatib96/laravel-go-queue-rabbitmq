@@ -1,6 +1,11 @@
 # Laravel Go Queue RabbitMQ
 
-An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is an v0.3 development snapshot, not a published release or a production guarantee. MIT license.
+[![CI](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq.svg)](https://pkg.go.dev/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Releases](https://img.shields.io/github/v/release/abdulsalamalkhatib96/laravel-go-queue-rabbitmq?include_prereleases)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/releases)
+
+An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.9.0 public beta candidate. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
 
 ## Target compatibility
 
@@ -8,10 +13,10 @@ An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 
 - RabbitMQ 4.4+ quorum queues (CI target: 4.4.1). Native delayed delivery uses `x-opt-delivery-time`; older brokers are deliberately rejected. No delayed-message plugin or per-delay queues.
 - A durable quorum deployment and synchronized clocks are required for production. An HA deployment needs multiple RabbitMQ nodes; single-node CI is not HA certification.
 
-## Installation (after publishing)
+## Installation (after v0.9.0 is tagged)
 
 ```sh
-go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq
+go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq@v0.9.0
 ```
 
 Append to your Laravel `Options.Packages`:
@@ -39,7 +44,7 @@ Alternatively construct `New(Config{URI: ..., Queues: ...})` and register as `qu
 
 - Implements `queue.Driver`, `queue.Reserved`, `queue.BulkPusher` and `io.Closer`. Laravel owns the job retry/backoff/failed-job policy. The driver does not parse Laravel's opaque job payload.
 - Separate lazy producer and consumer connections. Publishers reuse a bounded pool of exclusive confirm-enabled channels. Each reservation owns its original AMQP channel and delivery tag, never a replacement connection. Reconnect on a later operation, never silently retry an uncertain publish. Concurrent reservations/publishes are bounded by configuration.
-- Publish persistent messages to the default exchange with mandatory routing and broker confirms. An uncertain outcome is an error and may represent a stored message. `PushBulk` pipelines bounded batches (default 64, configurable 1–256) before draining confirms. It is not atomic. `BatchError` exposes confirmed, rejected, uncertain and unsent counts; a failed batch can contain confirmed messages outside a contiguous prefix. Do not blindly retry the whole batch.
+- Publish persistent messages to the default exchange with mandatory routing and broker confirms. An uncertain outcome is an error and may represent a stored message. `PushBulk` pipelines bounded batches (default 64, configurable 1–256) before draining confirms. It is not atomic. `BatchError` exposes confirmed, rejected, uncertain and unsent counts; a failed batch can contain confirmed messages outside a contiguous prefix. Inspect BatchError.Outcomes for input indices, generated broker message IDs and individual statuses. Do not blindly retry the whole batch.
 - `Reserve` polls `basic.get` in caller order; no prefetch. `Renew` extends a local monotonic lease; on expiry the delivery channel is closed, requeuing any unacked message. `Delete` ACKs and closes the original channel. `Release` confirms a replacement with a persisted attempt offset before ACKing the original. Unexpected requeue uses the quorum queue `x-acquired-count` header when available (otherwise `x-delivery-count`), so non-failure returns also count as acquisitions. At-least-once behavior means duplicate processing is possible (especially after failure between publish and ACK); jobs must be idempotent. By default Laravel records failed jobs. Opt-in DeadLetter changes this behavior: Laravel invokes the reservation's Failer and the driver stores the failed payload in a dedicated durable quorum queue.
 - AMQP RPC calls are not context-aware. To bound a blocked RPC, cancellation/timeout closes that connection generation; other operations on the same lane may also fail or be redelivered. The consumer and producer lanes are isolated from each other. No exactly-once or fencing guarantee for business side effects.
 - `Clear` is refused by default (`ErrPartialClear`). `AllowPartialClear` enables AMQP broker purge only, which cannot revoke already reserved work and may not cover every delayed message. Stop workers and use broker tooling for full destructive clearing. `queue.Sizer` is deliberately not implemented: AMQP alone does not provide authoritative pending/delayed/reserved breakdowns. No misleading zero counts. Use the explicit metrics API described below.
@@ -55,7 +60,7 @@ go test -race ./...
 RABBITMQ_TEST_URL=amqp://guest:guest@localhost:5672/ go test -race -count=1 ./...
 ```
 
-Use a disposable broker: integration tests declare and delete uniquely named queues. Check CI for the exact commit. The v0.1 baseline passed the full pipeline; v0.2 passed vet and race-enabled integration tests. Check the v0.3 CI for current results. CI provisions RabbitMQ 4.4.1. Dependency checksums are committed; CI requires a clean tidy. See [architecture and roadmap](docs/architecture.md).
+Use a disposable broker: integration tests declare and delete uniquely named queues. Check CI for the exact commit. Check the Actions run for the exact release commit. CI provisions RabbitMQ 4.4.1. Dependency checksums are committed; CI requires a clean tidy. See [architecture and roadmap](docs/architecture.md).
 
 ## v0.2: pooling, failed jobs and monitoring
 
@@ -171,3 +176,18 @@ delivery is outstanding), silent TCP endpoint and established-connection partiti
 local operational controls. A three-node cluster tolerates one member failure
 only while a quorum remains. The test does not certify arbitrary partitions,
 cross-region deployment or loss of a majority. See docs/architecture.md.
+
+## Public beta references
+
+- [API and compatibility contract](docs/api.md)
+- [Migration from Laravel PHP](docs/php-migration.md)
+- [Benchmarks](docs/benchmarks.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Release gates](docs/release.md)
+
+AMQP endpoint URI query strings and fragments are rejected; use Config for
+supported connection controls. TLS certificate verification is mandatory for
+AMQPS. Configure a shared vhost and the same cluster for every failover endpoint.
+Report reproducible problems through GitHub Issues, with sanitized metadata.

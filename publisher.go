@@ -81,10 +81,10 @@ func (d *Driver) recycle(p *publishChannel, reusable bool) {
 type PublishStatus string
 
 const (
-	StatusUnsent     PublishStatus = "unsent"
+	StatusUnsent    PublishStatus = "unsent"
 	StatusUncertain PublishStatus = "uncertain"
 	StatusConfirmed PublishStatus = "confirmed"
-	StatusRejected   PublishStatus = "rejected"
+	StatusRejected  PublishStatus = "rejected"
 )
 
 // PublishOutcome identifies a message by its original input index.
