@@ -17,7 +17,7 @@ var (
 // PauseReservations stops new reservations on this driver instance only.
 // Calls already in flight and held jobs may finish. Publishing is unaffected.
 // Do not use as a distributed pause or as proof that a queue can be purged.
-func (d *Driver) PauseReservations() { d.paused.Store(true) }
+func (d *Driver) PauseReservations()  { d.paused.Store(true) }
 func (d *Driver) ResumeReservations() { d.paused.Store(false) }
 
 // Health reports the two independent AMQP lanes. Endpoint indices refer to

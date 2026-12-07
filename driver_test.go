@@ -37,7 +37,7 @@ func TestAttemptsAndScheduling(t *testing.T) {
 	for _, tc := range []struct {
 		h    amqp.Table
 		want int
-	}{{nil, 1}, {amqp.Table{attemptsHeader: int64(2), "x-delivery-count": int64(3)}, 6}, {amqp.Table{"x-delivery-count": int32(1)}, 2}} {
+	}{{nil, 1}, {amqp.Table{attemptsHeader: int64(2), "x-delivery-count": int64(3)}, 6}, {amqp.Table{"x-delivery-count": int32(1)}, 2}, {amqp.Table{attemptsHeader: int64(2), "x-delivery-count": int64(1), "x-acquired-count": int64(3)}, 6}} {
 		got, err := deliveryAttempts(tc.h)
 		if err != nil || got != tc.want {
 			t.Fatalf("attempts: %d %v", got, err)

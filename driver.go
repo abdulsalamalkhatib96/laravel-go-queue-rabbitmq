@@ -136,6 +136,7 @@ func publishMessage(payload []byte, delay time.Duration, attempts int, id string
 	}
 	return amqp.Publishing{Headers: h, DeliveryMode: amqp.Persistent, ContentType: "application/json", MessageId: id, Timestamp: now, Body: payload}
 }
+
 // Reserve uses basic.get in the requested priority order. No prefetch means
 // lower-priority messages are not invisibly reserved. When capacity is exhausted
 // it waits only until ctx is canceled or a reservation slot is freed.
@@ -252,7 +253,14 @@ func deliveryAttempts(headers amqp.Table) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	retries, err := headerCount(headers, "x-delivery-count")
+	// RabbitMQ 4.3+ distinguishes acquisition from failed delivery.
+	// x-acquired-count starts at zero and also covers explicit returns
+	// and cluster partitions; fall back to the legacy failure count.
+	countHeader := "x-delivery-count"
+	if _, ok := headers["x-acquired-count"]; ok {
+		countHeader = "x-acquired-count"
+	}
+	retries, err := headerCount(headers, countHeader)
 	if err != nil {
 		return 0, err
 	}

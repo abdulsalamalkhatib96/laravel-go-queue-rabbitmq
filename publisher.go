@@ -47,7 +47,7 @@ func (d *Driver) borrow(ctx context.Context) (*publishChannel, error) {
 			d.metrics.channelsOpened.Add(1)
 			return &publishChannel{
 				g: g, ch: ch,
-				returns: ch.NotifyReturn(make(chan amqp.Return, d.cfg.BatchSize)),
+				returns:  ch.NotifyReturn(make(chan amqp.Return, d.cfg.BatchSize)),
 				confirms: ch.NotifyPublish(make(chan amqp.Confirmation, d.cfg.BatchSize)),
 			}, nil
 		}

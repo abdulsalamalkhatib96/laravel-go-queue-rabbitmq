@@ -3,9 +3,11 @@ package rabbitmq
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,5 +178,120 @@ func BenchmarkPublishBatch(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// dropWriter simulates a silent network partition without closing either TCP
+// socket. It is used only by this disposable integration test.
+type dropWriter struct {
+	conn net.Conn
+	drop *atomic.Bool
+}
+
+func (w dropWriter) Write(p []byte) (int, error) {
+	if w.drop.Load() {
+		return len(p), nil
+	}
+	return w.conn.Write(p)
+}
+
+func TestEstablishedConnectionPartition(t *testing.T) {
+	cfg, original := fixture(t)
+	_ = original.Close()
+	uri, err := url.Parse(cfg.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := uri.Host
+	if uri.Port() == "" {
+		upstream = net.JoinHostPort(uri.Hostname(), "5672")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var drop atomic.Bool
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer client.Close()
+				server, err := net.DialTimeout("tcp", upstream, 2*time.Second)
+				if err != nil {
+					return
+				}
+				defer server.Close()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = io.Copy(dropWriter{client, &drop}, server)
+					_ = client.Close()
+				}()
+				_, _ = io.Copy(dropWriter{server, &drop}, client)
+				_ = server.Close()
+				<-done
+			}()
+		}
+	}()
+	cfg.FailoverURIs = []string{cfg.URI}
+	uri.Host = listener.Addr().String()
+	cfg.URI = uri.String()
+	cfg.OperationTimeout = 3 * time.Second
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := d.CheckHealth(ctx)
+	if err != nil || h.PublisherEndpoint != 0 || h.ConsumerEndpoint != 0 {
+		t.Fatalf("initial proxy: %+v %v", h, err)
+	}
+	drop.Store(true)
+	if _, err := d.CheckHealth(ctx); err == nil {
+		t.Fatal("blackholed connection reported healthy")
+	}
+	h, err = d.CheckHealth(ctx)
+	if err != nil || h.PublisherEndpoint != 1 || h.ConsumerEndpoint != 1 {
+		t.Fatalf("partition failover: %+v %v", h, err)
+	}
+	if err := d.Push(ctx, "default", []byte("after-partition"), 0); err != nil {
+		t.Fatal(err)
+	}
+	job := reserveEventually(t, ctx, d, "default")
+	if string(job.Payload()) != "after-partition" {
+		t.Fatal("wrong payload")
+	}
+	if held, err := job.Delete(ctx); err != nil || !held {
+		t.Fatalf("delete: %v %v", held, err)
+	}
+}
+
+func TestAcquisitionCountAfterNack(t *testing.T) {
+	_, d := fixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := d.Push(ctx, "default", []byte("nack"), 0); err != nil {
+		t.Fatal(err)
+	}
+	j := reserveEventually(t, ctx, d, "default").(*reservation)
+	j.mu.Lock()
+	err := void(ctx, j.g, func() error { return j.delivery.Nack(false, true) })
+	j.finish()
+	j.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := reserveEventually(t, ctx, d, "default")
+	if again.Attempts() != 2 {
+		t.Fatalf("acquisition count: %d", again.Attempts())
+	}
+	if held, err := again.Delete(ctx); err != nil || !held {
+		t.Fatalf("delete: %v %v", held, err)
 	}
 }
