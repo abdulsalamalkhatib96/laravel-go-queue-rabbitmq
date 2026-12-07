@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -58,6 +59,9 @@ func (d *Driver) timeout(ctx context.Context) (context.Context, context.CancelFu
 	return context.WithTimeout(ctx, d.cfg.OperationTimeout)
 }
 func acquire(ctx context.Context, closed <-chan struct{}, slots chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case <-closed:
 		return ErrClosed
@@ -188,8 +192,6 @@ func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, e
 		}
 		j := newReservation(d, g, ch, n, f.delivery, attempts)
 		owned = true
-		d.metrics.reserved.Add(1)
-		d.metrics.active.Add(1)
 		if d.cfg.DeadLetter {
 			return &deadReservation{reservation: j}, nil
 		}

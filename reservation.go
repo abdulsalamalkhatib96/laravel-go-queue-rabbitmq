@@ -29,6 +29,8 @@ var _ queue.Reserved = (*reservation)(nil)
 
 func newReservation(d *Driver, g *generation, ch *amqp.Channel, name string, delivery amqp.Delivery, attempts int) *reservation {
 	j := &reservation{driver: d, g: g, ch: ch, name: name, delivery: delivery, attempts: attempts, deadline: time.Now().Add(queue.Lease)}
+	d.metrics.reserved.Add(1)
+	d.metrics.active.Add(1)
 	j.timer = time.AfterFunc(queue.Lease, j.expire)
 	return j
 }

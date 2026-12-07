@@ -15,15 +15,15 @@ import (
 
 type counters struct {
 	confirmed, rejected, uncertain, reserved, acked, released, deadLettered atomic.Uint64
-	settlementErrors, poolHits, channelsOpened atomic.Uint64
-	active atomic.Int64
+	settlementErrors, poolHits, channelsOpened                             atomic.Uint64
+	active                                                                atomic.Int64
 }
 
 // Metrics is a process-local cumulative snapshot, not cluster queue depth.
 type Metrics struct {
 	Confirmed, Rejected, Uncertain, Reserved, Acked, Released, DeadLettered uint64
-	SettlementErrors, PoolHits, ChannelsOpened uint64
-	ActiveReservations int64
+	SettlementErrors, PoolHits, ChannelsOpened                             uint64
+	ActiveReservations                                                    int64
 }
 
 func (d *Driver) Metrics() Metrics {
@@ -41,17 +41,17 @@ var ErrManagement = errors.New("rabbitmq: management API error")
 // ManagementConfig is separate from AMQP credentials. BaseURL may include a
 // reverse proxy path. Plain HTTP requires explicit opt-in for local testing.
 type ManagementConfig struct {
-	BaseURL string
-	VHost string
-	Username string
-	Password string
+	BaseURL   string
+	VHost     string
+	Username  string
+	Password  string
 	AllowHTTP bool
-	Timeout time.Duration
+	Timeout   time.Duration
 }
 
 type Management struct {
-	base *url.URL
-	cfg ManagementConfig
+	base   *url.URL
+	cfg    ManagementConfig
 	client *http.Client
 }
 
@@ -65,7 +65,7 @@ func NewManagement(cfg ManagementConfig) (*Management, error) {
 		cfg.VHost = "/"
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 5*time.Second
+		cfg.Timeout = 5 * time.Second
 	}
 	if cfg.Timeout <= 0 || cfg.Timeout > time.Minute {
 		return nil, ErrInvalidConfig
@@ -79,15 +79,15 @@ func NewManagement(cfg ManagementConfig) (*Management, error) {
 // nil; no inference from total minus ready/unacked is made. The API is sampled
 // and may be stale; delayed counts are only exposed if the broker returns them.
 type QueueMetrics struct {
-	Name string `json:"name"`
-	VHost string `json:"vhost"`
-	Type string `json:"type"`
-	State string `json:"state"`
-	Messages *int64 `json:"messages"`
-	Ready *int64 `json:"messages_ready"`
+	Name           string `json:"name"`
+	VHost          string `json:"vhost"`
+	Type           string `json:"type"`
+	State          string `json:"state"`
+	Messages       *int64 `json:"messages"`
+	Ready          *int64 `json:"messages_ready"`
 	Unacknowledged *int64 `json:"messages_unacknowledged"`
-	Delayed *int64 `json:"messages_delayed"`
-	Consumers *int64 `json:"consumers"`
+	Delayed        *int64 `json:"messages_delayed"`
+	Consumers      *int64 `json:"consumers"`
 }
 
 func (m *Management) Queue(ctx context.Context, d *Driver, name string, dead bool) (QueueMetrics, error) {
