@@ -1,6 +1,6 @@
 # Laravel Go Queue RabbitMQ
 
-An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is an v0.2 development snapshot, not a published release or a production guarantee. MIT license.
+An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is an v0.3 development snapshot, not a published release or a production guarantee. MIT license.
 
 ## Target compatibility
 
@@ -43,7 +43,7 @@ Alternatively construct `New(Config{URI: ..., Queues: ...})` and register as `qu
 - `Reserve` polls `basic.get` in caller order; no prefetch. `Renew` extends a local monotonic lease; on expiry the delivery channel is closed, requeuing any unacked message. `Delete` ACKs and closes the original channel. `Release` confirms a replacement with a persisted attempt offset before ACKing the original. Unexpected requeue uses the quorum queue `x-delivery-count` header. At-least-once behavior means duplicate processing is possible (especially after failure between publish and ACK); jobs must be idempotent. By default Laravel records failed jobs. Opt-in DeadLetter changes this behavior: Laravel invokes the reservation's Failer and the driver stores the failed payload in a dedicated durable quorum queue.
 - AMQP RPC calls are not context-aware. To bound a blocked RPC, cancellation/timeout closes that connection generation; other operations on the same lane may also fail or be redelivered. The consumer and producer lanes are isolated from each other. No exactly-once or fencing guarantee for business side effects.
 - `Clear` is refused by default (`ErrPartialClear`). `AllowPartialClear` enables AMQP broker purge only, which cannot revoke already reserved work and may not cover every delayed message. Stop workers and use broker tooling for full destructive clearing. `queue.Sizer` is deliberately not implemented: AMQP alone does not provide authoritative pending/delayed/reserved breakdowns. No misleading zero counts. Use the explicit metrics API described below.
-- `Close` aborts sockets and returns unacked deliveries; call it after the host drains work. Active reservation handles then become invalid. Lease cleanup is bounded by the lease and operation timeout. Broker network partitions can delay actual requeue beyond the local lease.
+- `Close` aborts sockets and returns unacked deliveries; call it after the host drains work. Active reservation handles then become invalid. Connection-loss notifications invalidate local reservations and release their capacity promptly; lease expiration remains a fallback. Broker network partitions can delay actual requeue beyond the local lease.
 
 ## Development
 
@@ -55,7 +55,7 @@ go test -race ./...
 RABBITMQ_TEST_URL=amqp://guest:guest@localhost:5672/ go test -race -count=1 ./...
 ```
 
-Use a disposable broker: integration tests declare and delete uniquely named queues. Check CI for the exact commit. The v0.1 baseline passed the full pipeline; v0.2 adds its own integration and unit coverage. CI provisions RabbitMQ 4.4.1. Commit the generated go.sum and tidy go.mod after a successful dependency resolution. See [architecture and roadmap](docs/architecture.md).
+Use a disposable broker: integration tests declare and delete uniquely named queues. Check CI for the exact commit. The v0.1 baseline passed the full pipeline; v0.2 passed vet and race-enabled integration tests. Check the v0.3 CI for current results. CI provisions RabbitMQ 4.4.1. Dependency checksums are committed; CI requires a clean tidy. See [architecture and roadmap](docs/architecture.md).
 
 ## v0.2: pooling, failed jobs and monitoring
 
@@ -81,7 +81,7 @@ when this mode is enabled. It is off by default.
 
 These are application-level failure queues, not a broker-wide dead-letter
 exchange policy: broker TTL, overflow, and malformed foreign messages are
-not automatically routed here. No automatic replay. A crash between the
+not automatically routed here. Replay is an explicit opt-in operation described below. A crash between the
 confirmed dead-letter publish and ACK may duplicate a failed job. Inspect
 and replay only with an explicit idempotency and access-control policy.
 The .dead suffix is reserved for configured queues when this feature is enabled.
@@ -112,3 +112,62 @@ configuration. HTTPS is required unless AllowHTTP is explicitly enabled for
 local testing. Redirects are not followed. Do not expose management access
 to untrusted requests. We still do not implement Laravel's Sizer because
 the full delayed/reserved count contract is not guaranteed.
+
+## v0.3: failover and operational controls
+
+```dotenv
+RABBITMQ_URL=amqps://worker:password@node1.example.com/%2F
+RABBITMQ_FAILOVER_URLS=amqps://worker:password@node2.example.com/%2F,amqps://worker:password@node3.example.com/%2F
+RABBITMQ_DEAD_LETTER=true
+RABBITMQ_ALLOW_DEAD_LETTER_REPLAY=false
+```
+
+The primary URI and up to seven alternate endpoints MUST address the same
+RabbitMQ cluster and vhost; the driver checks scheme and escaped vhost path,
+not cluster identity. Never configure independent brokers as failover nodes:
+identical queue names on separate clusters do not replicate messages.
+Prefer a dedicated cluster DNS name and verified certificates; TLSConfig
+with an explicit ServerName must be valid for all endpoints. URL-encode
+commas in credentials before using the comma-separated environment variable.
+
+Each connection lane independently retains its healthy endpoint. On the next
+operation after connection loss, it rotates through endpoints, bounded by the
+operation deadline, sharing the remaining budget across candidates. No message
+publish is automatically retried after uncertain delivery. A new connection
+cannot settle any previous delivery tag. Socket loss invalidates local
+reservations and frees their slots; broker redelivery depends on failure
+detection and quorum availability. The driver cannot guarantee a 60-second
+broker recovery under network partition or majority loss.
+
+`CheckHealth(ctx)` checks both AMQP lanes using channel round trips and reports
+endpoint indices without exposing URIs. `Ping(ctx)` also declares topology.
+Neither is proof of replicated publish availability. Monitor queue leader and
+quorum state using RabbitMQ tooling. `PauseReservations()` and
+`ResumeReservations()` affect only the local instance; existing/in-flight
+jobs can finish. Paused Reserve returns ErrReservationsPaused; stop workers
+or handle that error explicitly during maintenance.
+
+### Explicit DLQ replay
+
+```go
+result, err := driver.ReplayDeadLetters(ctx, "default", 10, 0)
+```
+
+Requires both DeadLetter and AllowDeadLetterReplay. The operator chooses
+the logical queue, maximum 1–1000 messages per call, and optional delay.
+Replay validates the original queue header, preserves body and message ID,
+resets the driver's attempt offset, positively confirms the replacement,
+then ACKs the original. Stops on first error; reports confirmed replacements,
+removed originals and uncertain publishes separately. This operation is not
+transactional. Do not blindly retry on ambiguous outcomes. The opaque Laravel
+payload (including dispatch timestamp, chains and batch metadata) is unchanged;
+validate that application-level retry deadlines and job state permit replay.
+There is no automatic replay scheduler. Use with a dedicated operator role.
+
+### Failure-mode and performance validation
+
+CI includes a separate three-node cluster scenario (one node stopped while a
+delivery is outstanding), a silent TCP endpoint failover test, replay and
+local operational controls. A three-node cluster tolerates one member failure
+only while a quorum remains. The test does not certify arbitrary partitions,
+cross-region deployment or loss of a majority. See docs/architecture.md.

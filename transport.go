@@ -3,6 +3,7 @@ package rabbitmq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -15,11 +16,28 @@ import (
 // A generation is never reconnected in place: old delivery tags must never
 // be sent on a replacement channel. Abort closes only this generation.
 type generation struct {
-	conn   *amqp.Connection
-	socket net.Conn
+	conn     *amqp.Connection
+	socket   net.Conn
+	endpoint int
+	done     chan struct{}
+	once     sync.Once
 }
 
-func (g *generation) abort() { _ = g.socket.Close() }
+func (g *generation) abort() {
+	g.once.Do(func() {
+		close(g.done)
+		_ = g.socket.Close()
+	})
+}
+
+func (g *generation) alive() bool {
+	select {
+	case <-g.done:
+		return false
+	default:
+		return !g.conn.IsClosed()
+	}
+}
 
 // lane shares a connection but serializes only its establishment. Individual
 // operations use separate channels. Cancellation aborts the affected connection
@@ -30,13 +48,26 @@ type lane struct {
 	mu      sync.Mutex
 	current *generation
 	closed  bool
+	next    int
+	life    context.Context
+	cancel  context.CancelFunc
 }
 
-func newLane(cfg Config) *lane { return &lane{cfg: cfg, gate: make(chan struct{}, 1)} }
+func newLane(cfg Config) *lane {
+	life, cancel := context.WithCancel(context.Background())
+	return &lane{cfg: cfg, gate: make(chan struct{}, 1), life: life, cancel: cancel}
+}
 func (l *lane) get(ctx context.Context) (*generation, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(l.life, cancel)
+	defer stop()
+	defer cancel()
 	select {
 	case l.gate <- struct{}{}:
 	case <-ctx.Done():
+		if l.life.Err() != nil {
+			return nil, ErrClosed
+		}
 		return nil, ctx.Err()
 	}
 	defer func() { <-l.gate }()
@@ -47,12 +78,57 @@ func (l *lane) get(ctx context.Context) (*generation, error) {
 	}
 	g := l.current
 	l.mu.Unlock()
-	if g != nil && !g.conn.IsClosed() {
+	if g != nil && g.alive() {
 		return g, nil
 	}
 	if g != nil {
 		g.abort()
 	}
+	endpoints := append([]string{l.cfg.URI}, l.cfg.FailoverURIs...)
+	var last error
+	for i := range endpoints {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		index := (l.next + i) % len(endpoints)
+		// Share the remaining operation budget so a silent first endpoint
+		// cannot consume the entire deadline and starve the alternatives.
+		budget := l.cfg.OperationTimeout / time.Duration(len(endpoints)-i)
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(deadline)/time.Duration(len(endpoints)-i))
+		}
+		attempt, finish := context.WithTimeout(ctx, budget)
+		fresh, err := l.dial(attempt, endpoints[index], index)
+		finish()
+		if err != nil {
+			last = err
+			continue
+		}
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			fresh.abort()
+			return nil, ErrClosed
+		}
+		l.current = fresh
+		l.next = (index + 1) % len(endpoints)
+		l.mu.Unlock()
+		return fresh, nil
+	}
+	if l.life.Err() != nil {
+		return nil, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Never expose connection strings or broker authentication diagnostics.
+	if errors.Is(last, ErrUnsupportedBroker) {
+		return nil, ErrUnsupportedBroker
+	}
+	return nil, fmt.Errorf("%w: %d endpoints attempted", ErrBrokerUnavailable, len(endpoints))
+}
+
+func (l *lane) dial(ctx context.Context, uri string, endpoint int) (*generation, error) {
 	var raw net.Conn
 	// A cancel during handshake must interrupt socket reads as well as dial.
 	var stop func() bool
@@ -60,7 +136,7 @@ func (l *lane) get(ctx context.Context) (*generation, error) {
 	if tlsConfig != nil {
 		tlsConfig = tlsConfig.Clone()
 	}
-	conn, err := amqp.DialConfig(l.cfg.URI, amqp.Config{Heartbeat: 10 * time.Second, TLSClientConfig: tlsConfig, Dial: func(network, addr string) (net.Conn, error) {
+	conn, err := amqp.DialConfig(uri, amqp.Config{Heartbeat: 10 * time.Second, TLSClientConfig: tlsConfig, Dial: func(network, addr string) (net.Conn, error) {
 		n, e := (&net.Dialer{}).DialContext(ctx, network, addr)
 		if e != nil {
 			return nil, e
@@ -89,18 +165,19 @@ func (l *lane) get(ctx context.Context) (*generation, error) {
 		return nil, ctx.Err()
 	}
 	_ = raw.SetDeadline(time.Time{})
-	fresh := &generation{conn: conn, socket: raw}
+	fresh := &generation{conn: conn, socket: raw, endpoint: endpoint, done: make(chan struct{})}
 	if !supportedBroker(conn.Properties) {
 		fresh.abort()
 		return nil, ErrUnsupportedBroker
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		fresh.abort()
-		return nil, ErrClosed
-	}
-	l.current = fresh
+	closed := conn.NotifyClose(make(chan *amqp.Error, 1))
+	go func() {
+		select {
+		case <-closed:
+			fresh.abort()
+		case <-fresh.done:
+		}
+	}()
 	return fresh, nil
 }
 func supportedBroker(properties amqp.Table) bool {
@@ -120,6 +197,7 @@ func supportedBroker(properties amqp.Table) bool {
 func (l *lane) close() {
 	l.mu.Lock()
 	l.closed = true
+	l.cancel()
 	g := l.current
 	l.current = nil
 	l.mu.Unlock()

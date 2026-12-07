@@ -38,6 +38,8 @@ type Config struct {
 	AllowPartialClear      bool
 	BatchSize              int
 	DeadLetter             bool
+	FailoverURIs           []string
+	AllowDeadLetterReplay  bool
 }
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -46,6 +48,19 @@ func (c Config) normalized() (Config, error) {
 	u, err := url.Parse(c.URI)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "amqp" && u.Scheme != "amqps") {
 		return c, ErrInvalidConfig
+	}
+	if len(c.FailoverURIs) > 7 || (c.AllowDeadLetterReplay && !c.DeadLetter) {
+		return c, ErrInvalidConfig
+	}
+	c.FailoverURIs = append([]string(nil), c.FailoverURIs...)
+	seenURIs := map[string]bool{c.URI: true}
+	for _, endpoint := range c.FailoverURIs {
+		v, err := url.Parse(endpoint)
+		if err != nil || v.Hostname() == "" || v.Scheme != u.Scheme ||
+			v.EscapedPath() != u.EscapedPath() || seenURIs[endpoint] {
+			return c, ErrInvalidConfig
+		}
+		seenURIs[endpoint] = true
 	}
 	if c.TLSConfig != nil {
 		if u.Scheme != "amqps" || c.TLSConfig.InsecureSkipVerify {

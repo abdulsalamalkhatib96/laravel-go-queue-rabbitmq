@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -27,6 +28,7 @@ type Driver struct {
 	closeOnce               sync.Once
 	idle                    chan *publishChannel
 	metrics                 counters
+	paused                  atomic.Bool
 }
 
 var _ queue.Driver = (*Driver)(nil)
@@ -141,6 +143,9 @@ func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, e
 	if len(names) == 0 {
 		return nil, nil
 	}
+	if d.paused.Load() {
+		return nil, ErrReservationsPaused
+	}
 	for _, n := range names {
 		if _, err := d.cfg.physical(n); err != nil {
 			return nil, err
@@ -155,6 +160,9 @@ func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, e
 			<-d.reservations
 		}
 	}()
+	if d.paused.Load() {
+		return nil, ErrReservationsPaused
+	}
 	op, cancel := d.timeout(ctx)
 	defer cancel()
 	g, err := d.consumer.get(op)

@@ -28,7 +28,7 @@ func (d *Driver) borrow(ctx context.Context) (*publishChannel, error) {
 	for {
 		select {
 		case p := <-d.idle:
-			if p.g == g && !p.ch.IsClosed() && !g.conn.IsClosed() {
+			if p.g == g && !p.ch.IsClosed() && g.alive() {
 				d.metrics.poolHits.Add(1)
 				return p, nil
 			}
@@ -55,7 +55,7 @@ func (d *Driver) borrow(ctx context.Context) (*publishChannel, error) {
 }
 
 func (d *Driver) recycle(p *publishChannel, reusable bool) {
-	if reusable && !p.ch.IsClosed() && !p.g.conn.IsClosed() {
+	if reusable && !p.ch.IsClosed() && p.g.alive() {
 		select {
 		case <-d.done:
 		default:

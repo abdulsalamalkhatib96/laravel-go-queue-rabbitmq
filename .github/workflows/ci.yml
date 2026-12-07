@@ -42,3 +42,15 @@ jobs:
           gofmt -d .
           test -z "$(gofmt -l .)"
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Benchmark batch publishing
+        run: go test -run '^$' -bench BenchmarkPublishBatch -benchtime=3x -benchmem .
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/test-cluster.sh

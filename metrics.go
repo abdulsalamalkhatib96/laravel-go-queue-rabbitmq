@@ -15,15 +15,15 @@ import (
 
 type counters struct {
 	confirmed, rejected, uncertain, reserved, acked, released, deadLettered atomic.Uint64
-	settlementErrors, poolHits, channelsOpened                             atomic.Uint64
-	active                                                                atomic.Int64
+	settlementErrors, poolHits, channelsOpened                              atomic.Uint64
+	active                                                                  atomic.Int64
 }
 
 // Metrics is a process-local cumulative snapshot, not cluster queue depth.
 type Metrics struct {
 	Confirmed, Rejected, Uncertain, Reserved, Acked, Released, DeadLettered uint64
-	SettlementErrors, PoolHits, ChannelsOpened                             uint64
-	ActiveReservations                                                    int64
+	SettlementErrors, PoolHits, ChannelsOpened                              uint64
+	ActiveReservations                                                      int64
 }
 
 func (d *Driver) Metrics() Metrics {

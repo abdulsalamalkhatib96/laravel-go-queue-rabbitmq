@@ -23,15 +23,25 @@ type reservation struct {
 	deadline time.Time
 	timer    *time.Timer
 	settled  bool
+	done     chan struct{}
 }
 
 var _ queue.Reserved = (*reservation)(nil)
 
 func newReservation(d *Driver, g *generation, ch *amqp.Channel, name string, delivery amqp.Delivery, attempts int) *reservation {
-	j := &reservation{driver: d, g: g, ch: ch, name: name, delivery: delivery, attempts: attempts, deadline: time.Now().Add(queue.Lease)}
+	j := &reservation{driver: d, g: g, ch: ch, name: name, delivery: delivery, attempts: attempts, deadline: time.Now().Add(queue.Lease), done: make(chan struct{})}
 	d.metrics.reserved.Add(1)
 	d.metrics.active.Add(1)
 	j.timer = time.AfterFunc(queue.Lease, j.expire)
+	go func() {
+		select {
+		case <-g.done:
+			j.mu.Lock()
+			j.finish()
+			j.mu.Unlock()
+		case <-j.done:
+		}
+	}()
 	return j
 }
 func (j *reservation) Queue() string   { return j.name }
@@ -45,8 +55,9 @@ func (j *reservation) finish() {
 		return
 	}
 	j.settled = true
+	close(j.done)
 	j.timer.Stop()
-	if !j.ch.IsClosed() {
+	if j.g.alive() && !j.ch.IsClosed() {
 		closeChannel(j.g, j.ch, j.driver.cfg.OperationTimeout)
 	}
 	<-j.driver.reservations
@@ -56,7 +67,7 @@ func (j *reservation) live() bool {
 	if j.settled {
 		return false
 	}
-	if j.ch.IsClosed() || j.g.conn.IsClosed() || !time.Now().Before(j.deadline) {
+	if j.ch.IsClosed() || !j.g.alive() || !time.Now().Before(j.deadline) {
 		j.finish()
 		return false
 	}
