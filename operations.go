@@ -122,7 +122,8 @@ func (d *Driver) replayOne(ctx context.Context, name, physical string, delay tim
 	if err != nil || !found {
 		return found, err
 	}
-	if msg.Headers["x-laravel-original-queue"] != name || msg.MessageId == "" {
+	original, ok := msg.Headers["x-laravel-original-queue"].(string)
+	if !ok || original != name || msg.MessageId == "" {
 		return true, ErrInvalidConfig
 	}
 	if err := d.publish(op, name, msg.Body, delay, 0, msg.MessageId); err != nil {

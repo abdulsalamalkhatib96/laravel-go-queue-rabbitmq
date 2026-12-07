@@ -26,6 +26,7 @@ type Driver struct {
 	reservations, publishes chan struct{}
 	done                    chan struct{}
 	closeOnce               sync.Once
+	poolMu                  sync.Mutex
 	idle                    chan *publishChannel
 	metrics                 counters
 	paused                  atomic.Bool
@@ -47,6 +48,8 @@ func (d *Driver) Close() error {
 		close(d.done)
 		d.publisher.close()
 		d.consumer.close()
+		d.poolMu.Lock()
+		defer d.poolMu.Unlock()
 		for {
 			select {
 			case <-d.idle:
@@ -143,6 +146,11 @@ func publishMessage(payload []byte, delay time.Duration, attempts int, id string
 func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, error) {
 	if len(names) == 0 {
 		return nil, nil
+	}
+	select {
+	case <-d.done:
+		return nil, ErrClosed
+	default:
 	}
 	if d.paused.Load() {
 		return nil, ErrReservationsPaused

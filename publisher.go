@@ -32,7 +32,7 @@ func (d *Driver) borrow(ctx context.Context) (*publishChannel, error) {
 				d.metrics.poolHits.Add(1)
 				return p, nil
 			}
-			if !p.ch.IsClosed() {
+			if p.g.alive() && !p.ch.IsClosed() {
 				closeChannel(p.g, p.ch, d.cfg.OperationTimeout)
 			}
 		default:
@@ -55,18 +55,21 @@ func (d *Driver) borrow(ctx context.Context) (*publishChannel, error) {
 }
 
 func (d *Driver) recycle(p *publishChannel, reusable bool) {
+	d.poolMu.Lock()
 	if reusable && !p.ch.IsClosed() && p.g.alive() {
 		select {
 		case <-d.done:
 		default:
 			select {
 			case d.idle <- p:
+				d.poolMu.Unlock()
 				return
 			default:
 			}
 		}
 	}
-	if !p.ch.IsClosed() {
+	d.poolMu.Unlock()
+	if p.g.alive() && !p.ch.IsClosed() {
 		closeChannel(p.g, p.ch, d.cfg.OperationTimeout)
 	}
 }
@@ -75,7 +78,25 @@ func (d *Driver) recycle(p *publishChannel, reusable bool) {
 // Confirmed means routed and positively confirmed; rejected means returned or
 // negatively confirmed (not proof no copy exists). Uncertain means the send
 // may have reached the broker. Unsent means no publish was attempted.
+type PublishStatus string
+
+const (
+	StatusUnsent    PublishStatus = "unsent"
+	StatusUncertain PublishStatus = "uncertain"
+	StatusConfirmed PublishStatus = "confirmed"
+	StatusRejected  PublishStatus = "rejected"
+)
+
+// PublishOutcome identifies a message by its original input index.
+// MessageID is the broker message ID, not Laravel's opaque job ID.
+type PublishOutcome struct {
+	Index     int
+	MessageID string
+	Status    PublishStatus
+}
+
 type BatchError struct {
+	Outcomes  []PublishOutcome
 	Confirmed int
 	Rejected  int
 	Uncertain int
@@ -120,7 +141,10 @@ func (d *Driver) PushBulk(ctx context.Context, name string, payloads [][]byte) e
 			return err
 		}
 	}
-	total := BatchError{Unsent: len(payloads)}
+	total := BatchError{Unsent: len(payloads), Outcomes: make([]PublishOutcome, len(payloads))}
+	for i := range total.Outcomes {
+		total.Outcomes[i] = PublishOutcome{Index: i, Status: StatusUnsent}
+	}
 	for start := 0; start < len(payloads); {
 		end := min(start+d.cfg.BatchSize, len(payloads))
 		// Keep each batch at approximately 16 MiB or less (unless a single
@@ -143,6 +167,10 @@ func (d *Driver) PushBulk(ctx context.Context, name string, payloads [][]byte) e
 			batch = append(batch, publishMessage(body, 0, 0, id, time.Now()))
 		}
 		counts, err := d.publishBatch(ctx, physical, batch)
+		for i, item := range counts.Outcomes {
+			item.Index = start + i
+			total.Outcomes[start+i] = item
+		}
 		total.Confirmed += counts.Confirmed
 		total.Rejected += counts.Rejected
 		total.Uncertain += counts.Uncertain
@@ -159,7 +187,10 @@ func (d *Driver) PushBulk(ctx context.Context, name string, payloads [][]byte) e
 // publishBatch accepts only internally generated unique message IDs. It sends
 // at most BatchSize messages and drains every confirm before recycling.
 func (d *Driver) publishBatch(ctx context.Context, physical string, messages []amqp.Publishing) (BatchError, error) {
-	result := BatchError{Unsent: len(messages)}
+	result := BatchError{Unsent: len(messages), Outcomes: make([]PublishOutcome, len(messages))}
+	for i, m := range messages {
+		result.Outcomes[i] = PublishOutcome{Index: i, MessageID: m.MessageId, Status: StatusUnsent}
+	}
 	if len(messages) == 0 || len(messages) > d.cfg.BatchSize {
 		return result, ErrInvalidConfig
 	}
@@ -183,6 +214,9 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 		returned := make(map[string]bool, len(messages))
 		ids := make(map[string]bool, len(messages))
 		for _, m := range messages {
+			if m.MessageId == "" || ids[m.MessageId] {
+				return ErrInvalidConfig
+			}
 			ids[m.MessageId] = true
 		}
 		noteReturn := func(ret amqp.Return) error {
@@ -192,12 +226,13 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 			returned[ret.MessageId] = true
 			return nil
 		}
-		for _, m := range messages {
+		for i, m := range messages {
 			if err := ctx.Err(); err != nil {
-				return errors.Join(ErrPublishUncertain, err)
+				return err
 			}
 			result.Unsent--
 			result.Uncertain++
+			result.Outcomes[i].Status = StatusUncertain
 			if err := p.ch.PublishWithContext(ctx, "", physical, true, false, m); err != nil {
 				return errors.Join(ErrPublishUncertain, err)
 			}
@@ -235,12 +270,15 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 				result.Uncertain--
 				switch {
 				case returned[messages[i].MessageId]:
+					result.Outcomes[i].Status = StatusRejected
 					result.Rejected++
 					failures = append(failures, ErrUnroutable)
 				case !confirm.Ack:
+					result.Outcomes[i].Status = StatusRejected
 					result.Rejected++
 					failures = append(failures, ErrPublishNack)
 				default:
+					result.Outcomes[i].Status = StatusConfirmed
 					result.Confirmed++
 				}
 				i++
@@ -253,9 +291,15 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 	if result.Uncertain > 0 {
 		err = errors.Join(ErrPublishUncertain, err)
 	}
+	// A completed positive confirm set is definitive even if the connection
+	// was cancelled immediately afterward. Do not provoke duplicate retries.
+	allConfirmed := result.Confirmed == len(messages)
+	if allConfirmed {
+		err = nil
+	}
 	d.metrics.confirmed.Add(uint64(result.Confirmed))
 	d.metrics.rejected.Add(uint64(result.Rejected))
 	d.metrics.uncertain.Add(uint64(result.Uncertain))
-	reusable = err == nil && result.Confirmed == len(messages)
+	reusable = allConfirmed && p.g.alive()
 	return result, err
 }

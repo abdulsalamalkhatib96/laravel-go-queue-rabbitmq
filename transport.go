@@ -214,6 +214,9 @@ func call[T any](ctx context.Context, g *generation, fn func() (T, error)) (T, e
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
+	if !g.alive() {
+		return zero, ErrBrokerUnavailable
+	}
 	stop := context.AfterFunc(ctx, g.abort)
 	result, err := fn()
 	stopped := stop()
