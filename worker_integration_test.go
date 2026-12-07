@@ -24,6 +24,10 @@ func (j betaJob) Handle(ctx context.Context) error {
 		if queue.AttemptOf(ctx).Number() == 1 {
 			return errors.New("retry test")
 		}
+	case "release":
+		if queue.AttemptOf(ctx).Number() == 1 {
+			return queue.Release(100 * time.Millisecond)
+		}
 	case "fail":
 		return queue.Fail(errors.New("permanent test"))
 	}
@@ -98,13 +102,18 @@ func TestLaravelWorkerLifecycle(t *testing.T) {
 	if _, err := q.Dispatch(ctx, betaJob{Mode: "retry"}); err != nil {
 		t.Fatal(err)
 	}
+	process(queue.Retrying, 1)
+	process(queue.Succeeded, 2)
+	if _, err := q.Dispatch(ctx, betaJob{Mode: "release"}); err != nil {
+		t.Fatal(err)
+	}
 	process(queue.Released, 1)
 	process(queue.Succeeded, 2)
 	if _, err := q.Dispatch(ctx, betaJob{Mode: "fail"}); err != nil {
 		t.Fatal(err)
 	}
 	process(queue.Failed, 1)
-	if m := d.Metrics(); m.Released != 1 || m.DeadLettered != 1 || m.ActiveReservations != 0 {
+	if m := d.Metrics(); m.Released != 2 || m.DeadLettered != 1 || m.ActiveReservations != 0 {
 		t.Fatalf("worker metrics: %+v", m)
 	}
 	if err := q.Close(); err != nil {

@@ -46,7 +46,7 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
 func (c Config) normalized() (Config, error) {
 	u, err := url.Parse(c.URI)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "amqp" && u.Scheme != "amqps") {
+	if err != nil || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "amqp" && u.Scheme != "amqps") {
 		return c, ErrInvalidConfig
 	}
 	if len(c.FailoverURIs) > 7 || (c.AllowDeadLetterReplay && !c.DeadLetter) {
@@ -56,7 +56,7 @@ func (c Config) normalized() (Config, error) {
 	seenURIs := map[string]bool{c.URI: true}
 	for _, endpoint := range c.FailoverURIs {
 		v, err := url.Parse(endpoint)
-		if err != nil || v.Hostname() == "" || v.Scheme != u.Scheme ||
+		if err != nil || v.Hostname() == "" || v.RawQuery != "" || v.Fragment != "" || v.Scheme != u.Scheme ||
 			v.EscapedPath() != u.EscapedPath() || seenURIs[endpoint] {
 			return c, ErrInvalidConfig
 		}

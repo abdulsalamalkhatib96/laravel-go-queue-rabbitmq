@@ -81,10 +81,10 @@ func (d *Driver) recycle(p *publishChannel, reusable bool) {
 type PublishStatus string
 
 const (
-	StatusUnsent    PublishStatus = "unsent"
+	StatusUnsent     PublishStatus = "unsent"
 	StatusUncertain PublishStatus = "uncertain"
 	StatusConfirmed PublishStatus = "confirmed"
-	StatusRejected  PublishStatus = "rejected"
+	StatusRejected   PublishStatus = "rejected"
 )
 
 // PublishOutcome identifies a message by its original input index.
@@ -211,20 +211,12 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 	}
 	err = void(ctx, p.g, func() error {
 		first := p.ch.GetNextPublishSeqNo()
-		returned := make(map[string]bool, len(messages))
 		ids := make(map[string]bool, len(messages))
 		for _, m := range messages {
 			if m.MessageId == "" || ids[m.MessageId] {
 				return ErrInvalidConfig
 			}
 			ids[m.MessageId] = true
-		}
-		noteReturn := func(ret amqp.Return) error {
-			if !ids[ret.MessageId] {
-				return ErrPublishUncertain
-			}
-			returned[ret.MessageId] = true
-			return nil
 		}
 		for i, m := range messages {
 			if err := ctx.Err(); err != nil {
@@ -237,56 +229,7 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 				return errors.Join(ErrPublishUncertain, err)
 			}
 		}
-		var failures []error
-		for i := 0; i < len(messages); {
-			select {
-			case ret, ok := <-p.returns:
-				if !ok {
-					return errors.Join(ErrPublishUncertain, errors.Join(failures...))
-				}
-				if err := noteReturn(ret); err != nil {
-					return err
-				}
-			case confirm, ok := <-p.confirms:
-				if !ok || confirm.DeliveryTag != first+uint64(i) {
-					return errors.Join(ErrPublishUncertain, errors.Join(failures...))
-				}
-				// The client dispatches mandatory returns before confirms.
-				// Drain already delivered returns before classifying this ACK.
-			drain:
-				for {
-					select {
-					case ret, ok := <-p.returns:
-						if !ok {
-							break drain
-						}
-						if err := noteReturn(ret); err != nil {
-							return err
-						}
-					default:
-						break drain
-					}
-				}
-				result.Uncertain--
-				switch {
-				case returned[messages[i].MessageId]:
-					result.Outcomes[i].Status = StatusRejected
-					result.Rejected++
-					failures = append(failures, ErrUnroutable)
-				case !confirm.Ack:
-					result.Outcomes[i].Status = StatusRejected
-					result.Rejected++
-					failures = append(failures, ErrPublishNack)
-				default:
-					result.Outcomes[i].Status = StatusConfirmed
-					result.Confirmed++
-				}
-				i++
-			case <-ctx.Done():
-				return errors.Join(ErrPublishUncertain, ctx.Err(), errors.Join(failures...))
-			}
-		}
-		return errors.Join(failures...)
+		return collectConfirms(ctx, first, p.returns, p.confirms, &result)
 	})
 	if result.Uncertain > 0 {
 		err = errors.Join(ErrPublishUncertain, err)
@@ -302,4 +245,74 @@ func (d *Driver) publishBatch(ctx context.Context, physical string, messages []a
 	d.metrics.uncertain.Add(uint64(result.Uncertain))
 	reusable = allConfirmed && p.g.alive()
 	return result, err
+}
+
+// collectConfirms classifies only attempted messages. The AMQP client delivers
+// mandatory returns before the corresponding confirm. Confirm delivery tags
+// must be contiguous and ordered; unexpected protocol notifications fail closed.
+func collectConfirms(ctx context.Context, first uint64, returns <-chan amqp.Return, confirms <-chan amqp.Confirmation, result *BatchError) error {
+	ids := make(map[string]int, len(result.Outcomes))
+	for i, item := range result.Outcomes {
+		if item.Status == StatusUncertain {
+			ids[item.MessageID] = i
+		}
+	}
+	returned := make(map[string]bool, len(ids))
+	noteReturn := func(ret amqp.Return) error {
+		index, ok := ids[ret.MessageId]
+		if !ok || result.Outcomes[index].Status != StatusUncertain || returned[ret.MessageId] {
+			return ErrPublishUncertain
+		}
+		returned[ret.MessageId] = true
+		return nil
+	}
+	var failures []error
+	for i := 0; i < len(result.Outcomes); {
+		select {
+		case ret, ok := <-returns:
+			if !ok {
+				return errors.Join(ErrPublishUncertain, errors.Join(failures...))
+			}
+			if err := noteReturn(ret); err != nil {
+				return errors.Join(err, errors.Join(failures...))
+			}
+		case confirm, ok := <-confirms:
+			if !ok || confirm.DeliveryTag != first+uint64(i) || result.Outcomes[i].Status != StatusUncertain {
+				return errors.Join(ErrPublishUncertain, errors.Join(failures...))
+			}
+		drain:
+			for {
+				select {
+				case ret, ok := <-returns:
+					if !ok {
+						returns = nil
+						break drain
+					}
+					if err := noteReturn(ret); err != nil {
+						return errors.Join(err, errors.Join(failures...))
+					}
+				default:
+					break drain
+				}
+			}
+			result.Uncertain--
+			switch {
+			case returned[result.Outcomes[i].MessageID]:
+				result.Outcomes[i].Status = StatusRejected
+				result.Rejected++
+				failures = append(failures, ErrUnroutable)
+			case !confirm.Ack:
+				result.Outcomes[i].Status = StatusRejected
+				result.Rejected++
+				failures = append(failures, ErrPublishNack)
+			default:
+				result.Outcomes[i].Status = StatusConfirmed
+				result.Confirmed++
+			}
+			i++
+		case <-ctx.Done():
+			return errors.Join(ErrPublishUncertain, ctx.Err(), errors.Join(failures...))
+		}
+	}
+	return errors.Join(failures...)
 }

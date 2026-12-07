@@ -60,3 +60,49 @@ func TestPublisherUncertainAndRecovery(t *testing.T) {
 		t.Fatalf("duplicate batch: %+v %v", result, err)
 	}
 }
+
+func TestConfirmClassification(t *testing.T) {
+	result := BatchError{Uncertain: 3, Outcomes: []PublishOutcome{
+		{Index: 0, MessageID: "a", Status: StatusUncertain},
+		{Index: 1, MessageID: "b", Status: StatusUncertain},
+		{Index: 2, MessageID: "c", Status: StatusUncertain},
+	}}
+	returns := make(chan amqp.Return, 3)
+	confirms := make(chan amqp.Confirmation, 3)
+	returns <- amqp.Return{MessageId: "b", ReplyCode: 312}
+	confirms <- amqp.Confirmation{DeliveryTag: 4, Ack: true}
+	confirms <- amqp.Confirmation{DeliveryTag: 5, Ack: true}
+	confirms <- amqp.Confirmation{DeliveryTag: 6, Ack: false}
+	err := collectConfirms(context.Background(), 4, returns, confirms, &result)
+	if !errors.Is(err, ErrUnroutable) || !errors.Is(err, ErrPublishNack) || result.Confirmed != 1 || result.Rejected != 2 || result.Uncertain != 0 {
+		t.Fatalf("classification: %+v %v", result, err)
+	}
+	if result.Outcomes[0].Status != StatusConfirmed || result.Outcomes[1].Status != StatusRejected || result.Outcomes[2].Status != StatusRejected {
+		t.Fatalf("per-message outcomes: %+v", result.Outcomes)
+	}
+}
+
+func TestConfirmInterrupted(t *testing.T) {
+	result := BatchError{Uncertain: 2, Outcomes: []PublishOutcome{
+		{Index: 0, MessageID: "a", Status: StatusUncertain},
+		{Index: 1, MessageID: "b", Status: StatusUncertain},
+	}}
+	returns := make(chan amqp.Return, 2)
+	confirms := make(chan amqp.Confirmation, 2)
+	confirms <- amqp.Confirmation{DeliveryTag: 1, Ack: true}
+	close(confirms)
+	err := collectConfirms(context.Background(), 1, returns, confirms, &result)
+	if !errors.Is(err, ErrPublishUncertain) || result.Confirmed != 1 || result.Uncertain != 1 || result.Outcomes[1].Status != StatusUncertain {
+		t.Fatalf("interruption: %+v %v", result, err)
+	}
+}
+
+func TestConfirmUnexpectedTag(t *testing.T) {
+	result := BatchError{Uncertain: 1, Outcomes: []PublishOutcome{{MessageID: "a", Status: StatusUncertain}}}
+	confirms := make(chan amqp.Confirmation, 1)
+	confirms <- amqp.Confirmation{DeliveryTag: 3, Ack: true}
+	err := collectConfirms(context.Background(), 1, nil, confirms, &result)
+	if !errors.Is(err, ErrPublishUncertain) || result.Confirmed != 0 || result.Uncertain != 1 {
+		t.Fatalf("unexpected tag: %+v %v", result, err)
+	}
+}
