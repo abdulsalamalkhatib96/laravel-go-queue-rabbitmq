@@ -13,13 +13,13 @@ import (
 // Uncertain settlement or an expired lease closes the stream, requeuing
 // unacked active and buffered deliveries. No handle may migrate generations.
 type prefetchStream struct {
-	g *generation
-	ch *amqp.Channel
-	physical string
+	g          *generation
+	ch         *amqp.Channel
+	physical   string
 	deliveries <-chan amqp.Delivery
-	done chan struct{}
-	once sync.Once
-	timeout time.Duration
+	done       chan struct{}
+	once       sync.Once
+	timeout    time.Duration
 }
 
 func (s *prefetchStream) alive() bool {

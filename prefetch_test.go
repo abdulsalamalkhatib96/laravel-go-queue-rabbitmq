@@ -113,8 +113,8 @@ func TestPrefetchSharedAckAndExpiry(t *testing.T) {
 		t.Fatalf("peer invalidated on success: %v %v", held, err)
 	}
 	b.mu.Lock()
-	b.deadline = time.Now().Add(80*time.Millisecond)
-	b.timer.Reset(80*time.Millisecond)
+	b.deadline = time.Now().Add(80 * time.Millisecond)
+	b.timer.Reset(80 * time.Millisecond)
 	b.mu.Unlock()
 	select {
 	case <-c.done:

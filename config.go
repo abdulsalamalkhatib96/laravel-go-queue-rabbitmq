@@ -39,10 +39,10 @@ type Config struct {
 	BatchSize              int
 	// Prefetch opts into one shared streaming consumer for a single queue.
 	// Zero preserves priority-ordered basic.get; positive values are bounded.
-	Prefetch               int
-	DeadLetter             bool
-	FailoverURIs           []string
-	AllowDeadLetterReplay  bool
+	Prefetch              int
+	DeadLetter            bool
+	FailoverURIs          []string
+	AllowDeadLetterReplay bool
 }
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
