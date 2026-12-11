@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func fixture(t *testing.T) (Config, *Driver) {
+func fixture(t testing.TB) (Config, *Driver) {
 	t.Helper()
 	uri := os.Getenv("RABBITMQ_TEST_URL")
 	if uri == "" {
@@ -48,7 +48,7 @@ func fixture(t *testing.T) (Config, *Driver) {
 	}
 	return c, d
 }
-func reserveEventually(t *testing.T, ctx context.Context, d *Driver, names ...string) queue.Reserved {
+func reserveEventually(t testing.TB, ctx context.Context, d *Driver, names ...string) queue.Reserved {
 	t.Helper()
 	for ctx.Err() == nil {
 		j, err := d.Reserve(ctx, names)

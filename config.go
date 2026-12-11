@@ -73,6 +73,9 @@ func (c Config) normalized() (Config, error) {
 	if c.TLSConfig != nil && c.TLSConfig.MinVersion < tls.VersionTLS12 {
 		c.TLSConfig.MinVersion = tls.VersionTLS12
 	}
+	if c.TLSConfig != nil && c.TLSConfig.MaxVersion != 0 && c.TLSConfig.MaxVersion < c.TLSConfig.MinVersion {
+		return c, ErrInvalidConfig
+	}
 	if c.DefaultQueue == "" {
 		c.DefaultQueue = "default"
 	}
