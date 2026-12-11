@@ -86,3 +86,38 @@ jobs:
       - name: Request Go module indexing
         run: |
           curl --fail --show-error --silent --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 "https://proxy.golang.org/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/@v/v0.9.0.info"
+
+  publish-reviewed-beta:
+    name: Publish v0.10.0 after CI
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.10.0'
+    needs: [test, cluster]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify immutable release target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="v0.10.0"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          existing="$(git ls-remote --tags origin "refs/tags/$version" | cut -f1)"
+          if [ -n "$existing" ]; then
+            test "$existing" = "$GITHUB_SHA"
+          else
+            git tag "$version" "$GITHUB_SHA"
+            git push origin "refs/tags/$version"
+          fi
+          if ! gh release view "$version" >/dev/null 2>&1; then
+            gh release create "$version" --verify-tag --prerelease --title "$version — Public beta" --notes-file docs/current-release.md
+          fi
+      - name: Verify Go module proxy
+        run: curl --fail --show-error --silent --retry 8 --retry-all-errors --retry-delay 3 --max-time 30 "https://proxy.golang.org/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/@v/v0.10.0.info"

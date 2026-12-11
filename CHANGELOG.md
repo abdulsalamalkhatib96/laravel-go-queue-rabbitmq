@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.0 — Public beta
+
+- Opt-in single-queue streaming consumption with bounded QoS prefetch, generation-safe ACK/requeue, concurrent worker regression tests and end-to-end benchmarks. Default priority polling is unchanged. Updated TLS validation and security dependencies.
+- Tested by the full existing CI matrix on the release commit, including vulnerability checks.
+- Pre-1.0 API; not an independent security audit or production certification.
+
 ## v0.9.0 — First public beta
 
 - Native Laravel Go queue driver and framework-owned lifecycle.

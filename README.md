@@ -5,7 +5,7 @@
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Releases](https://img.shields.io/github/v/release/abdulsalamalkhatib96/laravel-go-queue-rabbitmq?include_prereleases)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/releases)
 
-An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.9.0 public beta candidate. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
+An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.10.0 public beta. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
 
 ## Target compatibility
 
@@ -13,10 +13,10 @@ An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 
 - RabbitMQ 4.4+ quorum queues (CI target: 4.4.1). Native delayed delivery uses `x-opt-delivery-time`; older brokers are deliberately rejected. No delayed-message plugin or per-delay queues.
 - A durable quorum deployment and synchronized clocks are required for production. An HA deployment needs multiple RabbitMQ nodes; single-node CI is not HA certification.
 
-## Installation (after v0.9.0 is tagged)
+## Installation
 
 ```sh
-go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq@v0.9.0
+go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq@v0.10.0
 ```
 
 Append to your Laravel `Options.Packages`:
