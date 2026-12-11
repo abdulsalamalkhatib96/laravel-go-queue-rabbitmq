@@ -37,6 +37,9 @@ type Config struct {
 	TLSConfig              *tls.Config
 	AllowPartialClear      bool
 	BatchSize              int
+	// Prefetch opts into one shared streaming consumer for a single queue.
+	// Zero preserves priority-ordered basic.get; positive values are bounded.
+	Prefetch               int
 	DeadLetter             bool
 	FailoverURIs           []string
 	AllowDeadLetterReplay  bool
@@ -129,6 +132,9 @@ func (c Config) normalized() (Config, error) {
 		c.MaxPayloadBytes = 1024 * 1024
 	}
 	if c.OperationTimeout < time.Millisecond || c.OperationTimeout > 15*time.Second || c.PollInterval < 10*time.Millisecond || c.PollInterval > time.Minute || c.MaxReservations < 1 || c.MaxReservations > 1024 || c.MaxConcurrentPublishes < 1 || c.MaxConcurrentPublishes > 256 || c.MaxPayloadBytes < 1 || c.MaxPayloadBytes > 16*1024*1024 {
+		return c, ErrInvalidConfig
+	}
+	if c.Prefetch < 0 || c.Prefetch > 256 || c.Prefetch > c.MaxReservations || (c.Prefetch > 0 && len(c.Queues) != 1) {
 		return c, ErrInvalidConfig
 	}
 	return c, nil

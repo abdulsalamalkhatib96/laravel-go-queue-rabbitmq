@@ -1,6 +1,7 @@
 package rabbitmq
 
 import (
+	"strconv"
 	"strings"
 
 	laravel "go.laravel.com"
@@ -30,6 +31,13 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	}
 	env := app.Env()
 	cfg := Config{URI: env.String("RABBITMQ_URL", ""), Prefix: env.String("RABBITMQ_PREFIX", "laravel"), DefaultQueue: env.String("RABBITMQ_QUEUE", "default"), DeadLetter: env.Bool("RABBITMQ_DEAD_LETTER", false), AllowDeadLetterReplay: env.Bool("RABBITMQ_ALLOW_DEAD_LETTER_REPLAY", false)}
+	if raw := env.String("RABBITMQ_PREFETCH", ""); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 0 {
+			return ErrInvalidConfig
+		}
+		cfg.Prefetch = value
+	}
 	if endpoints := env.String("RABBITMQ_FAILOVER_URLS", ""); endpoints != "" {
 		for _, endpoint := range strings.Split(endpoints, ",") {
 			cfg.FailoverURIs = append(cfg.FailoverURIs, strings.TrimSpace(endpoint))
