@@ -10,13 +10,16 @@ import (
 	"time"
 )
 
-func fixture(t testing.TB) (Config, *Driver) {
+func fixture(t testing.TB, configure ...func(*Config)) (Config, *Driver) {
 	t.Helper()
 	uri := os.Getenv("RABBITMQ_TEST_URL")
 	if uri == "" {
 		t.Skip("RABBITMQ_TEST_URL not set")
 	}
 	c := Config{URI: uri, Prefix: fmt.Sprintf("odm-test-%d", time.Now().UnixNano()), Queues: []string{"default", "high"}, PollInterval: 20 * time.Millisecond, AllowPartialClear: true}
+	for _, change := range configure {
+		change(&c)
+	}
 	d, err := New(c)
 	if err != nil {
 		t.Fatal(err)

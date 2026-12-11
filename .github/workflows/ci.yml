@@ -44,7 +44,7 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Benchmark batch publishing
-        run: go test -run '^$' -bench 'Benchmark(PublishBatch|PublishReserveAck)' -benchtime=3x -benchmem .
+        run: go test -run '^$' -bench 'Benchmark(PublishBatch|PublishReserveAck|ConsumerDrain)' -benchtime=3x -benchmem .
   cluster:
     runs-on: ubuntu-latest
     timeout-minutes: 15

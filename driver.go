@@ -30,6 +30,8 @@ type Driver struct {
 	idle                    chan *publishChannel
 	metrics                 counters
 	paused                  atomic.Bool
+	prefetchGate            chan struct{}
+	stream                  *prefetchStream
 }
 
 var _ queue.Driver = (*Driver)(nil)
@@ -41,7 +43,7 @@ func New(cfg Config) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Driver{cfg: cfg, publisher: newLane(cfg), consumer: newLane(cfg), reservations: make(chan struct{}, cfg.MaxReservations), publishes: make(chan struct{}, cfg.MaxConcurrentPublishes), done: make(chan struct{}), idle: make(chan *publishChannel, cfg.MaxConcurrentPublishes)}, nil
+	return &Driver{cfg: cfg, publisher: newLane(cfg), consumer: newLane(cfg), reservations: make(chan struct{}, cfg.MaxReservations), publishes: make(chan struct{}, cfg.MaxConcurrentPublishes), done: make(chan struct{}), prefetchGate: make(chan struct{}, 1), idle: make(chan *publishChannel, cfg.MaxConcurrentPublishes)}, nil
 }
 func (d *Driver) Close() error {
 	d.closeOnce.Do(func() {
@@ -140,9 +142,9 @@ func publishMessage(payload []byte, delay time.Duration, attempts int, id string
 	return amqp.Publishing{Headers: h, DeliveryMode: amqp.Persistent, ContentType: "application/json", MessageId: id, Timestamp: now, Body: payload}
 }
 
-// Reserve uses basic.get in the requested priority order. No prefetch means
-// lower-priority messages are not invisibly reserved. When capacity is exhausted
-// it waits only until ctx is canceled or a reservation slot is freed.
+// Reserve defaults to priority-ordered basic.get. An explicitly configured
+// single-queue Prefetch uses a bounded shared streaming consumer instead.
+// When capacity is exhausted, wait only for cancellation or a free slot.
 func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, error) {
 	if len(names) == 0 {
 		return nil, nil
@@ -159,6 +161,12 @@ func (d *Driver) Reserve(ctx context.Context, names []string) (queue.Reserved, e
 		if _, err := d.cfg.physical(n); err != nil {
 			return nil, err
 		}
+	}
+	if d.cfg.Prefetch > 0 {
+		if len(names) != 1 {
+			return nil, ErrInvalidConfig
+		}
+		return d.reservePrefetched(ctx, names[0])
 	}
 	if err := acquire(ctx, d.done, d.reservations); err != nil {
 		return nil, err

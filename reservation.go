@@ -10,14 +10,15 @@ import (
 	"go.laravel.com/queue"
 )
 
-// reservation owns exactly one delivery and its original channel. No channel
-// is reused for another delivery; losing a connection invalidates the handle.
+// reservation owns one delivery on its original channel. In opt-in prefetch
+// mode the channel is shared; losing that stream invalidates its handles.
 type reservation struct {
 	driver   *Driver
 	g        *generation
 	ch       *amqp.Channel
 	name     string
 	delivery amqp.Delivery
+	stream   *prefetchStream
 	attempts int
 	mu       sync.Mutex
 	deadline time.Time
@@ -28,14 +29,19 @@ type reservation struct {
 
 var _ queue.Reserved = (*reservation)(nil)
 
-func newReservation(d *Driver, g *generation, ch *amqp.Channel, name string, delivery amqp.Delivery, attempts int) *reservation {
+func newReservation(d *Driver, g *generation, ch *amqp.Channel, name string, delivery amqp.Delivery, attempts int, stream ...*prefetchStream) *reservation {
 	j := &reservation{driver: d, g: g, ch: ch, name: name, delivery: delivery, attempts: attempts, deadline: time.Now().Add(queue.Lease), done: make(chan struct{})}
+	invalidated := g.done
+	if len(stream) != 0 && stream[0] != nil {
+		j.stream = stream[0]
+		invalidated = j.stream.done
+	}
 	d.metrics.reserved.Add(1)
 	d.metrics.active.Add(1)
 	j.timer = time.AfterFunc(queue.Lease, j.expire)
 	go func() {
 		select {
-		case <-g.done:
+		case <-invalidated:
 			j.mu.Lock()
 			j.finish()
 			j.mu.Unlock()
@@ -50,14 +56,20 @@ func (j *reservation) Attempts() int   { return j.attempts }
 
 // finish is called under mu exactly once. Closing a channel returns an unacked
 // delivery to the broker. Acknowledged messages are not returned.
-func (j *reservation) finish() {
+func (j *reservation) finish() { j.finishWithRequeue(true) }
+
+func (j *reservation) finishWithRequeue(requeue bool) {
 	if j.settled {
 		return
 	}
 	j.settled = true
 	close(j.done)
 	j.timer.Stop()
-	if j.g.alive() && !j.ch.IsClosed() {
+	if j.stream != nil {
+		if requeue {
+			j.stream.close()
+		}
+	} else if j.g.alive() && !j.ch.IsClosed() {
 		closeChannel(j.g, j.ch, j.driver.cfg.OperationTimeout)
 	}
 	<-j.driver.reservations
@@ -67,7 +79,7 @@ func (j *reservation) live() bool {
 	if j.settled {
 		return false
 	}
-	if j.ch.IsClosed() || !j.g.alive() || !time.Now().Before(j.deadline) {
+	if (j.stream != nil && !j.stream.alive()) || j.ch.IsClosed() || !j.g.alive() || !time.Now().Before(j.deadline) {
 		j.finish()
 		return false
 	}
@@ -118,12 +130,16 @@ func (j *reservation) ack(ctx context.Context) (bool, error) {
 	ctx, stop := j.driver.timeout(ctx)
 	defer stop()
 	err := void(ctx, j.g, func() error { return j.delivery.Ack(false) })
-	// A channel-close handshake after ACK provides an ordering barrier. If it
-	// fails, the ack outcome is uncertain; callers must tolerate redelivery.
+	// An RPC on the original channel is an ordering barrier after ACK.
+	// Streaming reservations cannot close the channel on successful settlement.
 	if err == nil {
-		err = void(ctx, j.g, j.ch.Close)
+		if j.stream == nil {
+			err = void(ctx, j.g, j.ch.Close)
+		} else {
+			_, err = call(ctx, j.g, func() (amqp.Queue, error) { return j.ch.QueueInspect(j.stream.physical) })
+		}
 	}
-	j.finish()
+	j.finishWithRequeue(err != nil)
 	if err != nil {
 		j.driver.metrics.settlementErrors.Add(1)
 		return false, fmt.Errorf("rabbitmq: settlement outcome uncertain: %w", err)
