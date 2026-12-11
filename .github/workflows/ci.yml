@@ -89,7 +89,9 @@ jobs:
 
   publish-reviewed-beta:
     name: Publish v0.10.0 after CI
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.10.0'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event.head_commit.message == 'release: publish v0.10.0'
     needs: [test, cluster]
     runs-on: ubuntu-latest
     permissions:
