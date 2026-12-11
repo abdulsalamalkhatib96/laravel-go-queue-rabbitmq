@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.5'
           cache: false
       - name: Resolve and verify dependencies
         run: |
@@ -44,7 +44,7 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Benchmark batch publishing
-        run: go test -run '^$' -bench BenchmarkPublishBatch -benchtime=3x -benchmem .
+        run: go test -run '^$' -bench 'Benchmark(PublishBatch|PublishReserveAck)' -benchtime=3x -benchmem .
   cluster:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.5'
       - run: bash scripts/test-cluster.sh
 
   publish-first-beta:
