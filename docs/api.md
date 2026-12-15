@@ -46,7 +46,7 @@ Never use independent clusters as failover endpoints.
 
 ## Compatibility
 
-Target: Go 1.27.x, Laravel Go v0.2.0, amqp091-go v1.17.0, RabbitMQ 4.4.1
+Target: Go 1.27.x, Laravel Go v0.3.0, amqp091-go v1.17.0, RabbitMQ 4.4.1
 (quorum queues). CI tests the single broker with management enabled and a
 three-node quorum cluster. Other RabbitMQ 4.4+ versions accepted by the
 version guard are not certified. RabbitMQ 4.3 and older are unsupported.

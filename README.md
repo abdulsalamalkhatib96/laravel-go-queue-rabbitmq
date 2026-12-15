@@ -1,5 +1,8 @@
 # Laravel Go Queue RabbitMQ
 
+> **Compatibility on main** — The Laravel integration now targets `go.laravel.com v0.3.0`. Use Go 1.27.5 or a newer patched toolchain for verification. The versioned installation instructions below refer to the previous tag on Laravel Go v0.2.0. Pin a reviewed commit to use the new baseline.
+
+
 [![CI](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq.svg)](https://pkg.go.dev/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -191,3 +194,7 @@ AMQP endpoint URI query strings and fragments are rejected; use Config for
 supported connection controls. TLS certificate verification is mandatory for
 AMQPS. Configure a shared vhost and the same cluster for every failover endpoint.
 Report reproducible problems through GitHub Issues, with sanitized metadata.
+
+## Configuration logging
+
+Formatting a connection or provider configuration with `fmt` or encoding it as JSON now produces a redacted value. Use explicit application configuration fields for persistence. Never log individual credentials or URLs.
