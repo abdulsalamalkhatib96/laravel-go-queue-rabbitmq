@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.5'
-      - run: bash scripts/test-cluster.sh
+      - run: GOFLAGS=-v bash scripts/test-cluster.sh
 
   publish-first-beta:
     if: >-

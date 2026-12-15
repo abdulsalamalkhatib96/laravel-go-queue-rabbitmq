@@ -21,6 +21,9 @@ func TestThreeNodeFailover(t *testing.T) {
 	if len(uris) != 3 || os.Getenv("RABBITMQ_CLUSTER_TEST_DISPOSABLE") != "yes" {
 		t.Fatal("expected disposable three-node test cluster")
 	}
+	if !t.Run("concurrent_quorum_delivery", func(t *testing.T) { runQuorumWorkload(t, uris) }) {
+		return
+	}
 	d, err := New(Config{URI: uris[0], FailoverURIs: uris[1:], Prefix: "cluster-test", OperationTimeout: 12 * time.Second, PollInterval: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
