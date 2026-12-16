@@ -1,25 +1,24 @@
 # Laravel Go Queue RabbitMQ
 
-> **Compatibility on main** — The Laravel integration now targets `go.laravel.com v0.3.0`. Use Go 1.27.5 or a newer patched toolchain for verification. The versioned installation instructions below refer to the previous tag on Laravel Go v0.2.0. Pin a reviewed commit to use the new baseline.
-
+> **v0.11.0-beta.1** targets Laravel Go v0.3.0. The previous v0.10.0 beta targets v0.2.0. Review the [upgrade notes](docs/current-release.md) before changing versions.
 
 [![CI](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq.svg)](https://pkg.go.dev/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Releases](https://img.shields.io/github/v/release/abdulsalamalkhatib96/laravel-go-queue-rabbitmq?include_prereleases)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/releases)
 
-An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.10.0 public beta. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
+An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.11.0-beta.1 public beta. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
 
 ## Target compatibility
 
-- Go 1.27, Laravel Go v0.2.0, amqp091-go v1.17.0.
+- Go 1.27.5 recommended, Laravel Go v0.3.0, amqp091-go v1.17.0.
 - RabbitMQ 4.4+ quorum queues (CI target: 4.4.1). Native delayed delivery uses `x-opt-delivery-time`; older brokers are deliberately rejected. No delayed-message plugin or per-delay queues.
 - A durable quorum deployment and synchronized clocks are required for production. An HA deployment needs multiple RabbitMQ nodes; single-node CI is not HA certification.
 
 ## Installation
 
 ```sh
-go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq@v0.10.0
+go get github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq@v0.11.0-beta.1
 ```
 
 Append to your Laravel `Options.Packages`:

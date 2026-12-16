@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.0-beta.1 — Beta
+
+Shared prefetch streams serialize settlement with channel shutdown. Canceled reservations can stop waiting for stream replacement. The cluster test uses isolated containers and verifies 2,048 jobs with a quorum queue.
+
+Use RabbitMQ 4.4 or later. Prefetch remains opt-in for a single queue. Preserve idempotency in handlers and test failover under the intended workload. Independent security review and deployment feedback are pending.
+
 ## v0.10.0 — Public beta
 
 - Opt-in single-queue streaming consumption with bounded QoS prefetch, generation-safe ACK/requeue, concurrent worker regression tests and end-to-end benchmarks. Default priority polling is unchanged. Updated TLS validation and security dependencies.
