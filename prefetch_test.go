@@ -165,3 +165,74 @@ func BenchmarkConsumerDrain(b *testing.B) {
 		})
 	}
 }
+
+func TestPrefetchSettlementWaitAndShutdown(t *testing.T) {
+	_, d := fixture(t, prefetchConfig)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := d.PushBulk(ctx, "default", [][]byte{[]byte("one"), []byte("two")}); err != nil {
+		t.Fatal(err)
+	}
+	a := reserveEventually(t, ctx, d, "default").(*reservation)
+	b := reserveEventually(t, ctx, d, "default").(*reservation)
+	stream := a.stream
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- stream.settle(ctx, func() error {
+			close(entered)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	short, stop := context.WithTimeout(ctx, 40*time.Millisecond)
+	defer stop()
+	if err := stream.settle(short, func() error { return errors.New("overlapping settlement") }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("gate: %v", err)
+	}
+	closed := make(chan struct{})
+	go func() { stream.close(); close(closed) }()
+	select {
+	case <-stream.done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	wait, cancelWait := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancelWait()
+	if job, err := d.Reserve(wait, []string{"default"}); !errors.Is(err, context.DeadlineExceeded) || job != nil {
+		t.Fatalf("replacement waited past deadline: %v", err)
+	}
+	if stream.ch.IsClosed() {
+		t.Fatal("close raced active settlement")
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	for _, job := range []*reservation{a, b} {
+		if ok, err := job.Delete(ctx); err != nil || ok {
+			t.Fatalf("lost reservation settled: %t %v", ok, err)
+		}
+	}
+	for range 2 {
+		job := reserveEventually(t, ctx, d, "default")
+		if ok, err := job.Delete(ctx); err != nil || !ok {
+			t.Fatal("requeue failed", err)
+		}
+	}
+}

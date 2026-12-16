@@ -133,10 +133,7 @@ func (d *Driver) replayOne(ctx context.Context, name, physical string, delay tim
 		return true, err
 	}
 	result.Confirmed++
-	if err := void(op, g, func() error { return msg.Ack(false) }); err != nil {
-		return true, err
-	}
-	if err := void(op, g, ch.Close); err != nil {
+	if err := acknowledge(op, g, ch, msg, physical+".dead"); err != nil {
 		return true, err
 	}
 	result.Removed++

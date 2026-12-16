@@ -67,7 +67,7 @@ func (j *reservation) finishWithRequeue(requeue bool) {
 	j.timer.Stop()
 	if j.stream != nil {
 		if requeue {
-			j.stream.close()
+			j.stream.invalidate()
 		}
 	} else if j.g.alive() && !j.ch.IsClosed() {
 		closeChannel(j.g, j.ch, j.driver.cfg.OperationTimeout)
@@ -129,15 +129,28 @@ func (j *reservation) ack(ctx context.Context) (bool, error) {
 	defer cancel()
 	ctx, stop := j.driver.timeout(ctx)
 	defer stop()
-	err := void(ctx, j.g, func() error { return j.delivery.Ack(false) })
-	// An RPC on the original channel is an ordering barrier after ACK.
-	// Streaming reservations cannot close the channel on successful settlement.
-	if err == nil {
-		if j.stream == nil {
-			err = void(ctx, j.g, j.ch.Close)
-		} else {
-			_, err = call(ctx, j.g, func() (amqp.Queue, error) { return j.ch.QueueInspect(j.stream.physical) })
+	// Serialize the complete ACK + ordering RPC on a shared channel. No
+	// channel close is evidence of a successful ACK, since Close is idempotent.
+	perform := func() error {
+		if !time.Now().Before(j.deadline) {
+			return context.DeadlineExceeded
 		}
+		select {
+		case <-j.driver.done:
+			return ErrClosed
+		default:
+		}
+		physical, err := j.driver.cfg.physical(j.name)
+		if err != nil {
+			return err
+		}
+		return acknowledge(ctx, j.g, j.ch, j.delivery, physical)
+	}
+	var err error
+	if j.stream == nil {
+		err = perform()
+	} else {
+		err = j.stream.settle(ctx, perform)
 	}
 	j.finishWithRequeue(err != nil)
 	if err != nil {
@@ -175,4 +188,14 @@ func (j *reservation) Release(ctx context.Context, delay time.Duration) (bool, e
 		j.driver.metrics.released.Add(1)
 	}
 	return held, err
+}
+
+// A passive queue declaration supplies a response on the same channel
+// after the frame containing this delivery's ACK.
+func acknowledge(ctx context.Context, g *generation, ch *amqp.Channel, msg amqp.Delivery, physical string) error {
+	if err := void(ctx, g, func() error { return msg.Ack(false) }); err != nil {
+		return err
+	}
+	_, err := call(ctx, g, func() (amqp.Queue, error) { return ch.QueueInspect(physical) })
+	return err
 }

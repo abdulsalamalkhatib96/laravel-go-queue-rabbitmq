@@ -110,8 +110,26 @@ func runQuorumWorkload(t *testing.T, uris []string) {
 		}
 		seen[id] = true
 	}
-	if slices.Contains(seen[:], false) || d.Metrics().ActiveReservations != 0 {
+	if slices.Contains(seen[:], false) || d.Metrics().ActiveReservations != 0 || len(d.reservations) != 0 {
 		t.Fatal("missing jobs or leaked reservations")
+	}
+	// A prefetched duplicate may be buffered beyond the expected count.
+	// Close the stream before probing the same queue from a polling driver.
+	d.stream.close()
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := New(Config{URI: uris[0], Prefix: "cluster-workload", Queues: []string{"default"}, OperationTimeout: 12 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	for range 3 {
+		tail, err := probe.Reserve(ctx, []string{"default"})
+		if err != nil || tail != nil {
+			t.Fatalf("unexpected trailing delivery: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	var latencies []time.Duration
 	for elapsed := range timings {

@@ -15,10 +15,12 @@ import (
 type prefetchStream struct {
 	g          *generation
 	ch         *amqp.Channel
-	physical   string
 	deliveries <-chan amqp.Delivery
 	done       chan struct{}
+	shutdown   chan struct{}
 	once       sync.Once
+	retire     sync.Once
+	settlement chan struct{}
 	timeout    time.Duration
 }
 
@@ -31,9 +33,34 @@ func (s *prefetchStream) alive() bool {
 	}
 }
 
+// Invalidation wakes waiting callers immediately. Channel shutdown waits
+// for any in-flight acknowledgement and its ordering RPC to finish.
+func (s *prefetchStream) invalidate() { s.retire.Do(func() { close(s.done) }) }
+
+func (s *prefetchStream) settle(ctx context.Context, fn func() error) error {
+	if err := acquire(ctx, s.done, s.settlement); err != nil {
+		return err
+	}
+	defer func() { <-s.settlement }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !s.alive() {
+		return ErrBrokerUnavailable
+	}
+	err := fn()
+	if err != nil {
+		s.invalidate()
+	}
+	return err
+}
+
 func (s *prefetchStream) close() {
+	s.invalidate()
 	s.once.Do(func() {
-		close(s.done)
+		defer close(s.shutdown)
+		s.settlement <- struct{}{}
+		defer func() { <-s.settlement }()
 		if s.g.alive() && !s.ch.IsClosed() {
 			closeChannel(s.g, s.ch, s.timeout)
 		}
@@ -49,7 +76,14 @@ func (d *Driver) getPrefetch(ctx context.Context, name string) (*prefetchStream,
 		if d.stream.alive() {
 			return d.stream, nil
 		}
-		d.stream.close()
+		d.stream.invalidate()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-d.done:
+			return nil, ErrClosed
+		case <-d.stream.shutdown:
+		}
 		d.stream = nil
 	}
 	g, err := d.consumer.get(ctx)
@@ -84,7 +118,7 @@ func (d *Driver) getPrefetch(ctx context.Context, name string) (*prefetchStream,
 	if err != nil {
 		return nil, err
 	}
-	s := &prefetchStream{g: g, ch: ch, physical: physical, deliveries: deliveries, done: make(chan struct{}), timeout: d.cfg.OperationTimeout}
+	s := &prefetchStream{shutdown: make(chan struct{}), settlement: make(chan struct{}, 1), g: g, ch: ch, deliveries: deliveries, done: make(chan struct{}), timeout: d.cfg.OperationTimeout}
 	d.stream = s
 	keep = true
 	go func() {
@@ -131,17 +165,17 @@ func (d *Driver) reservePrefetched(ctx context.Context, name string) (queue.Rese
 		return nil, nil
 	case msg, ok := <-s.deliveries:
 		if !ok || !s.alive() {
-			s.close()
+			s.invalidate()
 			return nil, ErrBrokerUnavailable
 		}
 		if err := ctx.Err(); err != nil {
 			// Delivery was pulled but not handed out. Requeue the stream.
-			s.close()
+			s.invalidate()
 			return nil, err
 		}
 		attempts, err := deliveryAttempts(msg.Headers)
 		if err != nil {
-			s.close()
+			s.invalidate()
 			return nil, err
 		}
 		j := newReservation(d, s.g, s.ch, name, msg, attempts, s)

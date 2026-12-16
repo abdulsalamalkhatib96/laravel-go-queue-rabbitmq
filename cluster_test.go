@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,15 @@ func TestThreeNodeFailover(t *testing.T) {
 	if string(job.Payload()) != "held" {
 		t.Fatal("wrong initial job")
 	}
-	if out, err := exec.CommandContext(ctx, "docker", "kill", "odm-rabbit-1").CombinedOutput(); err != nil {
+	id, owner := os.Getenv("RABBITMQ_CLUSTER_TEST_NODE"), os.Getenv("RABBITMQ_CLUSTER_TEST_OWNER")
+	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) || owner == "" {
+		t.Fatal("missing disposable container identity")
+	}
+	label, e := exec.CommandContext(ctx, "docker", "inspect", "--format", `{{index .Config.Labels "laravel-go.test"}}`, id).Output()
+	if e != nil || strings.TrimSpace(string(label)) != owner {
+		t.Fatal("disposable container identity mismatch")
+	}
+	if out, err := exec.CommandContext(ctx, "docker", "kill", id).CombinedOutput(); err != nil {
 		t.Fatalf("kill test node: %v %s", err, out)
 	}
 	// Only retry health probes. Never retry a possibly published message.
@@ -92,5 +101,31 @@ func TestThreeNodeFailover(t *testing.T) {
 	}
 	if held, err := j.Delete(ctx); err != nil || !held {
 		t.Fatalf("new ack: %v %v", held, err)
+	}
+}
+
+// A failed Docker run must never remove a pre-existing container by name.
+func TestClusterCleanupDoesNotOwnFailedRun(t *testing.T) {
+	tmp := t.TempDir()
+	script := `#!/usr/bin/env bash
+echo "$*" >>"$TRACE"
+case "$1 $2" in
+"network create") echo synthetic-network ;;
+"run -d") exit 125 ;;
+"network rm") exit 0 ;;
+*) exit 126 ;;
+esac`
+	if err := os.WriteFile(tmp+"/docker", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TRACE", tmp+"/calls")
+	cmd := exec.CommandContext(t.Context(), "bash", "scripts/test-cluster.sh")
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 125 {
+		t.Fatalf("expected container conflict: %v", err)
+	}
+	log, err := os.ReadFile(tmp + "/calls")
+	if err != nil || strings.Contains(string(log), "rm -f") || !strings.Contains(string(log), "network rm synthetic-network") {
+		t.Fatal("unexpected cleanup")
 	}
 }

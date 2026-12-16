@@ -8,7 +8,8 @@ import (
 )
 
 func TestRedactedConfiguration(t *testing.T) {
-	for _, cfg := range []any{Config{URI: "token-secret", FailoverURIs: []string{"token-secret"}}} {
+	mgmt := ManagementConfig{Username: "token-secret", Password: "token-secret", BaseURL: "token-secret"}
+	for _, cfg := range []any{mgmt, &mgmt, Config{URI: "token-secret", FailoverURIs: []string{"token-secret"}}} {
 		b, err := json.Marshal(cfg)
 		if err != nil {
 			t.Fatal(err)
