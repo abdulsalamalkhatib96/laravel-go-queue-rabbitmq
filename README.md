@@ -1,11 +1,17 @@
-# Laravel Go Queue RabbitMQ
+# ![Laravel Go RabbitMQ • Queue delivery and retries](https://raw.githubusercontent.com/abdulsalamalkhatib96/abdulsalamalkhatib96/main/banners/queue-rabbitmq.png)
+
+[![Tagged v0.11.0-beta.1](https://img.shields.io/badge/tag-v0.11.0--beta.1-096879?style=flat-square)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/tree/v0.11.0-beta.1)
+[![CI on main](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-14324c?style=flat-square)](LICENSE)
+[![Go Reference](https://pkg.go.dev/badge/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq.svg)](https://pkg.go.dev/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq)
+
+[Example](#installation) · [All 14 packages](https://github.com/abdulsalamalkhatib96/abdulsalamalkhatib96/blob/main/PACKAGES.md) · [Releases](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/releases) · [Issues](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/issues)
+
+| Tagged version | Go module | Laravel Go target | Status |
+| --- | --- | --- | --- |
+| [v0.11.0-beta.1](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/tree/v0.11.0-beta.1) | 1.27+ | v0.3.0 | Public beta |
 
 > **v0.11.0-beta.1** targets Laravel Go v0.3.0. The previous v0.10.0 beta targets v0.2.0. Review the [upgrade notes](docs/current-release.md) before changing versions.
-
-[![CI](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq.svg)](https://pkg.go.dev/github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq)
-[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Releases](https://img.shields.io/github/v/release/abdulsalamalkhatib96/laravel-go-queue-rabbitmq?include_prereleases)](https://github.com/abdulsalamalkhatib96/laravel-go-queue-rabbitmq/releases)
 
 An independent RabbitMQ queue driver for Laravel Go, built on the official AMQP 0-9-1 Go client. This is the v0.11.0-beta.1 public beta. API compatibility is not guaranteed until v1.0; this independent project is not affiliated with Laravel or RabbitMQ and is not production-certified. MIT license.
 
